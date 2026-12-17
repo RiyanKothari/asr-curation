@@ -18,6 +18,10 @@ def esc(s) -> str:
     return html.escape(str(s))
 
 
+def fmt(v: float) -> str:
+    return f"{v:.0f}" if float(v).is_integer() else f"{v:.2f}"
+
+
 def hbar(rows: list[tuple[str, dict[str, float]]], keys: list[str], cols: dict[str, str], unit: str, width: int = 920,
          lab_w: int = 90) -> str:
     """Horizontal stacked bars: one row per label, segments per key."""
@@ -32,9 +36,9 @@ def hbar(rows: list[tuple[str, dict[str, float]]], keys: list[str], cols: dict[s
             w = bar_w * vals.get(k, 0) / top
             if w > 0:
                 out.append(f'<rect x="{x:.1f}" y="{y + 3}" width="{w:.1f}" height="{rh - 9}" rx="2" fill="{cols[k]}">'
-                           f'<title>{esc(label)} · {esc(k)}: {vals.get(k, 0):.2f} {unit}</title></rect>')
+                           f'<title>{esc(label)} · {esc(k)}: {fmt(vals.get(k, 0))} {unit}</title></rect>')
                 x += w
-        out.append(f'<text x="{x + 6:.1f}" y="{y + 16}" class="val">{sum(vals.values()):.2f} {unit}</text>')
+        out.append(f'<text x="{x + 6:.1f}" y="{y + 16}" class="val">{f"{sum(vals.values()):.1f}" if unit == "%" else fmt(sum(vals.values()))}{unit if unit == "%" else " " + unit}</text>')
     out.append("</svg>")
     return "".join(out)
 
@@ -44,7 +48,7 @@ def scatter(points: list[tuple[float, float, str, str]], width: int = 920, heigh
     pad = 44
     x0, x1, y0, y1 = -3.0, 0.2, 0.0, 1.0
     X = lambda v: pad + (min(max(v, x0), x1) - x0) / (x1 - x0) * (width - pad - 10)
-    Y = lambda v: 10 + (min(max(v, y0), y1) - y0) / (y1 - y0) * (height - pad - 10)
+    Y = lambda v: (height - pad) - (min(max(v, y0), y1) - y0) / (y1 - y0) * (height - pad - 10)   # 0 at the bottom
     out = [f'<svg viewBox="0 0 {width} {height}" width="{width}" role="img" class="chart">']
     for gx in (-3, -2, -1, 0):
         out.append(f'<line x1="{X(gx):.1f}" x2="{X(gx):.1f}" y1="10" y2="{height - pad}" class="grid"/>'
@@ -123,7 +127,7 @@ def build(r: Run) -> str:
         rows_ab = [(l, {"auto": c.get("auto", 0), "fixed_code": c.get("fixed_code", 0), "tie": c.get("tie", 0)})
                    for l, c in sorted(ab.items(), key=lambda kv: -sum(kv[1].values())) if l != "_all"]
         sections.insert(2, ("Prisma v3.0 (auto) vs v2.5 (code): which one the audio supports, per language (identical texts left out)",
-                            hbar(rows_ab, ["auto", "fixed_code", "tie"], {"auto": "var(--acc)", "fixed_code": "var(--ok)", "tie": "var(--line)"}, "")
+                            hbar(rows_ab, ["auto", "fixed_code", "tie"], {"auto": "var(--acc)", "fixed_code": "var(--ok)", "tie": "var(--mut)"}, "")
                             + '<p class="note">Indigo: v3.0 better · green: v2.5 better · grey: too close to call.</p>'))
     kpi_html = "".join(f'<div class="kpi"><div class="k">{esc(a)}</div><div class="v">{esc(b)}</div><div class="s">{esc(c)}</div></div>'
                        for a, b, c in kpis)

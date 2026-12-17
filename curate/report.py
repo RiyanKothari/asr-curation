@@ -127,6 +127,7 @@ def build(r: Run) -> str:
         add("| channel | clips | true CER | accepted |\n|---|---|---|---|")
         for p, v in k["by_profile"].items():
             add(f"| {p} | {v['n']} | {v['true_cer']} | {v['accepted']} |")
+        add("\nAbout 28 clips per condition: differences of a few points between conditions are within noise.")
         cal = st.get("calibration") or {}
         if cal:
             add(f"\n### Calibrated P(usable)\n\nLogistic model on {cal['n']} labelled examples ({cal['positives']} good), "
