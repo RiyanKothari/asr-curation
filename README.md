@@ -8,7 +8,9 @@ own models: Prisma (speech-to-text) and Timbre (text-to-speech).
 
 Its distinguishing feature is that it **measures its own quality** rather than asserting it. Bad transcripts of known
 kinds are planted, known-answer audio is synthesised, and public benchmark sentences are used as a real-speech answer
-key. The results, and every number below, are produced by the run itself (`runs/<name>/REPORT.md`).
+key. The results are produced by the run itself (`runs/<name>/REPORT.md`).
+
+**Start here: [SUBMISSION.md](SUBMISSION.md)**: the seven questions, the deliverables and the headline numbers on one page.
 
 ---
 
