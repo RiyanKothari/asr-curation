@@ -75,6 +75,51 @@ def apply_review(decisions: str, config: str = "config.yaml"):
 
 
 @app.command()
+def merge(n: int = typer.Option(..., "--shards", help="N: how many shards ran"), config: str = "config.yaml",
+          upto: str = typer.Option("asr", help="last per-file stage the shards ran")):
+    """Gather N shards' per-file stages into the main work folder, so the global stages (score onward) see everything.
+
+    Per-file stages (probe..asr) need nothing from other files, so they shard by file name; scoring baselines, the
+    self-test, splits and export need the whole set, so they run once, after this merge.
+    """
+    import json
+    from .common import read_jsonl, write_jsonl
+    files = {"probe": "00_probe.jsonl", "segment": "01_segments.jsonl", "lid": "02_lid.jsonl", "asr": "03_asr.jsonl"}
+    r = Run(config)
+    names = [files[s] for s in STAGES[: STAGES.index(upto) + 1] if s in files]
+    tp_all = {}
+    for name in names:
+        rows = []
+        for i in range(n):
+            sub = f"shard-{i}-of-{n}"
+            p = r.work / sub / name
+            if not p.exists():
+                raise typer.BadParameter(f"{sub}/{name} is missing: that shard has not finished {name}")
+            for x in read_jsonl(p):
+                if "audio_path" in x:
+                    x["audio_path"] = f"{sub}/{x['audio_path']}"   # audio stays where the shard wrote it
+                x["shard"] = sub
+                rows.append(x)
+        rows.sort(key=lambda x: x.get("segment_id") or x.get("file_id"))
+        write_jsonl(r.path(name), rows)
+        typer.echo(f"merged {name}: {len(rows)} rows from {n} shards")
+    for i in range(n):                                      # machine time adds up; wall time is the slowest shard
+        tp = r.work / f"shard-{i}-of-{n}" / "throughput.json"
+        for k, v in (json.loads(tp.read_text()) if tp.exists() else {}).items():
+            if k.startswith("_"):
+                tp_all[k] = v
+                continue
+            a = tp_all.setdefault(k, {"seconds": 0.0, "rows": 0, "audio_hours": 0.0, "wall_seconds": 0.0})
+            a["seconds"] += v["seconds"]; a["rows"] += v["rows"]; a["audio_hours"] += v["audio_hours"]
+            a["wall_seconds"] = max(a["wall_seconds"], v["seconds"])
+    for k, a in tp_all.items():
+        if not k.startswith("_"):
+            a["x_realtime"] = round(a["audio_hours"] * 3600 / a["seconds"], 1) if a["seconds"] else None
+            a["shards"] = n
+    r.path("throughput.json").write_text(json.dumps(tp_all, indent=2))
+
+
+@app.command()
 def stages():
     typer.echo(" -> ".join(STAGES))
 

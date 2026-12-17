@@ -117,7 +117,9 @@ pip install -r requirements.txt
 # GNANI_API_KEY in .env (or ../Agnani/.env)
 python -m curate.cli run                                     # all stages
 python -m curate.cli run --from score --to export            # re-run part of it (stages read the previous JSONL)
-python -m curate.cli run --shard 3/8                         # this machine's eighth of the files
+python -m curate.cli run --shard 3/8 --to asr                # on machine 3 of 8: per-file stages, its eighth of the files
+python -m curate.cli merge --shards 8                        # once all 8 finish: gather them (tested: identical rows)
+python -m curate.cli run --from score                        # global stages once: baselines, self-test, splits, export
 python -m http.server -d runs/sample/dataset                 # then open /review.html to review
 python -m curate.cli apply-review decisions.json             # fold human decisions back in
 pytest -q
