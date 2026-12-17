@@ -60,6 +60,9 @@ def build(r: Run) -> str:
             why[(x["tier"], x["tier_reason"])].append(x)
     for (t, k), v in sorted(why.items(), key=lambda kv: -len(kv[1]))[:16]:
         add(f"| {t}: {k} | {len(v)} | {H(v):.2f} |")
+    rh = H(tiers["review"])
+    add(f"\nReview budget: {rh:.2f} h of audio in the queue, about {rh * 3.5:.1f} reviewer-hours at 3.5 minutes per minute of "
+        "audio (an estimate). The queue is sorted by value, so any smaller budget does the most useful part first.")
     sp = Counter(x["split"] for x in tiers["accept"])
     add(f"\nAccepted data splits (no recording, speaker or sentence on two sides): "
         + ", ".join(f"{k} {v}" for k, v in sp.most_common()))

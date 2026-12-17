@@ -158,4 +158,29 @@ def write_card(r: Run, rows: list[dict], out_dir) -> None:
                   f"(all: {k['true_cer_of_all']}), precision of accept {k['precision_accept']}, recall of good {k['recall_good']}"]
         if st.get("calibration"):
             lines += [f"- Calibration (cross-validated): Brier {st['calibration']['brier']} on {st['calibration']['n']} examples"]
+    lines += ["", "## Files", "",
+              "- `{split}_{lang}.jsonl`: NeMo/ESPnet-style training manifests (audio_filepath, duration, text, lang, weight), accepted only",
+              "- `manifest.jsonl` / `.parquet`: every segment, every tier, every signal (rejected ones keep their reason)",
+              "- `shards/*.tar`: WebDataset shards of the accepted audio and text (deterministic: fixed order and mtimes)",
+              "- `review_queue.csv/.json` + `review.html`: what a person should check, most valuable first",
+              "- `hard_cases.jsonl`, `model_ab.json`: where two Prisma versions disagree, and which one the audio supports",
+              "", "## How the labels were made", "",
+              "- Segments: per channel for stereo calls; voice activity + speaker clustering for mono; 1–20 s, cut at pauses.",
+              "- Language: VoxLingua107 × Prisma's own auto-detection × the speaker's prior, fused.",
+              "- Text: Prisma (Gnani) with the language code, or Prisma auto mode when the audio supports it better.",
+              "- Accepted only when an independent model (Meta MMS) finds the text in the audio, nothing said is missing, every",
+              "  spoken number is heard, and no other check objects. `text` keeps Prisma's verbatim output; `text_norm` is the",
+              "  training form (Unicode NFC, Indian-script digits to 0-9, punctuation removed except inside numbers, Latin lower-cased).",
+              "", "## Splits and sampling", "",
+              "- train/dev/test (≈90/5/5) by whole groups: segments that share a recording, a speaker or a sentence never cross",
+              "  splits. Group names are stable, so adding reviewed data does not move existing segments between splits.",
+              "- FLEURS dev/test sentences are held out of every split; exact and near-duplicate audio is removed.",
+              "- `weight` ∝ language_hours^-0.5 × speaker_hours^-0.3, to stop the largest language and speakers dominating.",
+              "", "## Limitations", "",
+              "- Ground truth for the quality numbers is planted errors, synthetic speech through simulated phone lines and a few",
+              "  read benchmark sentences, not spontaneous call speech: audit a sample of accepted segments before trusting the",
+              "  precision figure for real calls.",
+              "- Mono recordings: speaker attribution is clustered, not known; ambiguous segments are sent to review, true",
+              "  overlapped speech is not detected.",
+              "- The source audio's terms of use apply to every file here."]
     (out_dir / "dataset_card.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

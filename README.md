@@ -103,6 +103,17 @@ segments stay in the manifest with their reason.
 - **Stereo calls carry one party per channel** (inter-channel correlation ≈ 0). Splitting channels replaces diarization.
 - **The sample contains FLEURS benchmark sentences.** Training on them would inflate FLEURS scores; they are flagged
   and held out.
+- **Prisma can identify the language itself.** Its `indic-auto` mode returns `detected_language_code`, and answers with a
+  newer model (`prisma-v3.0`) than language-code requests (`prisma-v2.5`). It is far better at Indian-language ID than
+  the open-source VoxLingua107 on this kind of audio, so it became the strongest of the three language signals.
+- **Prisma writes numbers as words.** Not one digit in 2,954 transcripts: a number check that looks for digits sees
+  nothing. Spoken-number lexicons and a per-word acoustic check replace it.
+- **The independent model is often the one that is wrong.** MMS decodes without a language model, so on conversational
+  speech its own transcript is frequently a phonetic guess while Prisma's text fits the audio well. Agreement is
+  therefore judged against MMS's typical disagreement in each language, and the acoustic fit of Prisma's own text (which
+  needs no MMS spelling) carries more weight.
+- **Prisma supports:** as, bn, en, gu, hi, kn, ml, mr, pa, ta, te (and `indic-auto`); not Urdu, not Odia. Urdu was
+  dropped after Prisma rejected `ur-IN`.
 - **MMS in fp16 overflows (NaN), and this laptop GPU's fp16 is 4× slower than fp32.** Weights are stored in fp16 and each
   layer is lifted to fp32 while it runs: 2.3 GB peak, ~10× real time on a 4 GB GTX 1650.
 
@@ -125,13 +136,20 @@ python -m curate.cli apply-review decisions.json             # fold human decisi
 pytest -q
 ```
 
-Every stage writes one JSONL file, atomically. Prisma responses are cached by audio hash. Every row carries the
-config hash and code revision. A rerun gives the same dataset.
+Every stage writes one JSONL file, atomically. Prisma, Timbre and MMS results are cached by content hash. Every row
+carries the config hash and code revision. A rerun gives the same dataset. Scaling to thousands of hours, with
+measured throughput and the real bottleneck (Prisma's one request per key): [docs/SCALE.md](docs/SCALE.md).
 
 ## Known gaps (stated, not hidden)
 
 - **Mono overlap.** On mono audio we measure *speaker ambiguity*, not true overlapped speech. pyannote's overlap
   detector (gated model) is the upgrade.
-- **Odia.** VoxLingua107 has no Odia, so it needs a different LID model.
+- **Odia and Urdu.** Prisma does not transcribe either, and VoxLingua107 has no Odia. Assamese is supported by Prisma
+  and MMS but not yet in the language list (a config line plus a number lexicon).
+- **Real conversational ground truth.** The answer keys are planted errors, synthetic speech through simulated phone
+  lines, and a handful of FLEURS read sentences. None is spontaneous call speech. A human audit of a few hundred
+  accepted segments (about 385 for ±5% at 95% confidence) is the measurement this design is missing, and the review
+  tool plus `apply-review` already turn that audit into calibration labels.
+- **Inflected spoken numbers** ("ಮೂರನೇ", "তিনটে") are not in the lexicons; only exact number words are checked.
 - **Calibration data.** The calibrated probability is learned from planted errors, synthetic speech and benchmark
   matches. Real reviewer decisions (`apply-review`) are the data that should replace it over time.
