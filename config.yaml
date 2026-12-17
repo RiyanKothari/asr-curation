@@ -1,0 +1,43 @@
+# One file decides a run. Its hash is stamped on every manifest row, so a dataset can be rebuilt exactly.
+version: "0.1.0"
+input_dir: ../Agnani/combined_audio
+work_dir: runs/sample
+
+probe:
+  dead_channel_dbfs: -70          # quieter than this for the whole file = no signal on the channel
+  narrowband_hz: 4750             # effective bandwidth under this = telephone audio, whatever the header says
+  upsampled_margin_hz: 1500       # bandwidth this far under the header's Nyquist = stored at a higher rate than recorded
+
+segment:
+  long_file_s: 30                 # files longer than this are conversations to split; shorter ones are already utterances
+  vad_threshold: 0.5              # Silero speech probability
+  min_speech_s: 0.25
+  min_silence_s: 0.3              # pause that may end an utterance
+  pad_s: 0.15                     # keep a little air at both ends so word edges are not clipped
+  min_seg_s: 1.0
+  max_seg_s: 20.0                 # training-friendly upper bound
+  crosstalk_ratio_db: 12          # stereo: the other channel within this many dB while both are active = overlap
+  spk_threshold: 0.55             # cosine distance for merging speaker clusters (mono conversations)
+
+lid:
+  model: speechbrain/lang-id-voxlingua107-ecapa
+  short_s: 2.0                    # under this, a segment's own language guess is weak
+  prior_weight: 0.6               # how much the speaker's/recording's language counts for short turns
+  switch_conf: 0.9                # audio LID needed to move a segment off its speaker's language (English exempt)
+  prior_min: 0.6                  # ...and only when the speaker's language is itself clear
+  languages: [hi, kn, gu, bn, ta, te, ml, mr, pa, en, ur]   # VoxLingua107 has no Odia: it needs a different LID model
+
+asr:
+  primary: prisma                 # Gnani's own model
+  independent: facebook/mms-1b-all   # trained on different data: the check that Prisma is not grading itself
+  prisma_max_s: 60
+
+score:
+  accept: 0.80                    # P(transcript usable) at or above = auto-accept
+  reject: 0.35                    # under = reject; between = human review
+  cps_range:                      # characters per second that real speech in a script can produce
+    default: [3, 30]
+
+selftest:
+  canary_rate: 0.08               # share of segments given a planted, known-bad transcript
+  seed: 7

@@ -1,0 +1,128 @@
+# asr-curation
+
+**Unlabelled multilingual call audio in, a training set you can trust out, with the evidence that you can trust it.**
+
+A pipeline that turns raw conversational recordings into single-speaker, language-tagged, transcribed and *validated*
+segments for training multilingual ASR. It was built for Gnani.ai's Data + Solutions assignment, and it runs on Gnani's
+own models: Prisma (speech-to-text) and Timbre (text-to-speech).
+
+Its distinguishing feature is that it **measures its own quality** rather than asserting it. Bad transcripts of known
+kinds are planted, known-answer audio is synthesised, and public benchmark sentences are used as a real-speech answer
+key. The results, and every number below, are produced by the run itself (`runs/<name>/REPORT.md`).
+
+---
+
+```mermaid
+flowchart LR
+  A[raw recordings<br/>any rate, mono/stereo] --> P[0 probe<br/>real bandwidth, clipping,<br/>dead channels, route]
+  P --> S[1 segment<br/>stereo: channel = speaker<br/>mono: VAD + ECAPA clusters<br/>1–20 s, cut at pauses]
+  S --> L[2 language ID<br/>VoxLingua107 + speaker prior<br/>switch only on strong evidence]
+  L --> T[3 transcribe]
+  T --> PR[Prisma<br/>Gnani production ASR]
+  T --> MM[MMS-1b-all<br/>independent model]
+  PR --> SC
+  MM --> SC[4–6 score<br/>acoustic fit · unexplained speech<br/>agreement · script · rate · loops]
+  SC --> TI{tier}
+  TI -->|all agree| ACC[accept]
+  TI -->|conflict / doubt| REV[review queue<br/>ranked by value]
+  TI -->|reject-grade issue| REJ[reject + reason]
+  ACC --> B[benchmark hold-out<br/>FLEURS dev/test]
+  B --> E[7 export<br/>leak-free splits · dedup · weights<br/>manifests · Parquet · shards]
+  REV --> H[review.html] --> E
+  ST[self-test<br/>planted errors · known-answer audio<br/>calibration] -.measures.-> SC
+```
+
+## What it does, stage by stage
+
+| # | Stage | Answers | How |
+|---|---|---|---|
+| 0 | `probe` | (metadata) | Measures every file instead of trusting its header: real bandwidth, clipping, level, dead channels, stereo layout. Picks a segmentation route per file. |
+| 1 | `segment` | **Q1** | **Stereo calls**: each channel is one party, so speaker separation is exact and free; crosstalk is measured from the other channel. **Mono conversations**: Silero voice activity, then ECAPA speaker embeddings clustered over 1.5 s windows. **Short clips**: silence trimmed. Cuts land at pauses, 1–20 s, never across a speaker change. |
+| 2 | `lid` | **Q2** | VoxLingua107 audio LID per segment, plus a speaker prior and a recording prior. Short turns lean on the prior. A segment leaves its speaker's language only on confident evidence, or for English: calls switch between a regional language and English, rarely between two regional languages. |
+| 3 | `asr` | **Q3** | Two independent transcripts: **Prisma** (Gnani's production model) and **Meta MMS-1b-all** (trained on different data). MMS also scores Prisma's exact text against the audio (below). |
+| 4–6 | `score` | **Q4, Q5, Q6** | Signals become named issues, issues become tiers under a fixed precedence. A calibrated model turns the signals into P(usable). |
+| — | `bench` | (training hygiene) | Matches every transcript against FLEURS dev/test sentences. Matches are kept out of training, and their human references become a real-speech answer key. |
+| — | `selftest` | **evidence** | Planted bad transcripts, known-answer audio through simulated phone lines, calibration. |
+| 7 | `export` | **Q7** | Audio and manifests. Leak-free train/dev/test splits, duplicates removed, sampling weights, NeMo-style manifests, Parquet, WebDataset shards, a review queue and a review tool. |
+
+### Q4–Q5: how a transcript is judged without a reference
+
+Prisma returns **text only: no confidence, no timestamps**, so confidence has to be built. Four independent kinds of
+evidence are used:
+
+1. **Acoustic fit.** The CTC log-likelihood of Prisma's exact characters under MMS's acoustic model, per audio frame,
+   relative to MMS's own best path. About 0 means the audio sounds like the text. Wrong words, made-up text and the
+   wrong language score far below.
+2. **Unexplained speech.** Prisma's text is force-aligned to the audio, and the pipeline measures the seconds of speech
+   that no character accounts for. A truncated transcript, or one with the middle dropped, leaves speech uncovered.
+   (Acoustic fit alone misses truncation: the words that remain still fit.)
+3. **Cross-model agreement.** The character error rate between Prisma and MMS. Characters, not words, because Indian
+   scripts and agglutinative languages tokenise poorly into words.
+4. **Text sanity.** The script matches the language, the speaking rate (characters per second) is physically possible,
+   there are no decoding loops (repeated n-grams, over-compressible text), and numbers carry acoustic backing.
+
+### Q6: when signals disagree
+
+A fixed, auditable precedence:
+
+1. Any **reject-grade issue** rejects: wrong script, text that does not fit the audio, speech missing from the
+   transcript, a decoding loop, an impossible speaking rate, an empty transcript on speech, heavy overlap.
+2. **One model alone never makes a label.** If Prisma fits the audio but the independent model disagrees, or the
+   reverse, the segment goes to a person. If Gnani pseudo-labels with Prisma and trains the next Prisma on it, Prisma's
+   own mistakes become "ground truth"; independent agreement is what breaks that loop.
+3. Any review-grade issue sends the segment to review.
+4. Otherwise the quality score decides: accept, review or reject.
+
+The review queue is ordered by what a minute of human time buys: uncertainty × language rarity × contains numbers.
+
+### Q7: what is kept per segment
+
+The audio path, duration, sample rate; the transcript, normalised training text and language (with confidence and
+source); speaker ID, channel, source file, start and end times; the source file's SHA-256, original sample rate, real
+bandwidth, SNR, level, clipping, crosstalk and speaker ambiguity; Prisma's and MMS's transcripts; every score and the
+issue list; the tier, the reason for it and review priority; the train/dev/test split, sampling weight, duplicate link,
+benchmark match; and the pipeline version, config hash and code revision. Nothing is silently dropped: rejected
+segments stay in the manifest with their reason.
+
+---
+
+## Things found in this sample (measured, not assumed)
+
+- **Prisma given the wrong language code does not fail: it returns fluent-looking text in the wrong script.** Kannada
+  audio sent as `hi-IN` came back as Devanagari nonsense with no error. So language ID runs *before* transcription and
+  is checked again *after* it.
+- **Headers are not the truth about audio.** 14 short clips are phone-band (~4.3 kHz) audio stored at 16 kHz. 21
+  long files are band-limited well below what their 44.1/48 kHz header implies. Real bandwidth is recorded per segment.
+- **Stereo calls carry one party per channel** (inter-channel correlation ≈ 0). Splitting channels replaces diarization.
+- **The sample contains FLEURS benchmark sentences.** Training on them would inflate FLEURS scores; they are flagged
+  and held out.
+- **MMS in fp16 overflows (NaN), and this laptop GPU's fp16 is 4× slower than fp32.** Weights are stored in fp16 and each
+  layer is lifted to fp32 while it runs: 2.3 GB peak, ~10× real time on a 4 GB GTX 1650.
+
+---
+
+## Run it
+
+```bash
+python -m venv .venv && .venv/Scripts/activate              # or source .venv/bin/activate
+pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+pip install -r requirements.txt
+# GNANI_API_KEY in .env (or ../Agnani/.env)
+python -m curate.cli run                                     # all stages
+python -m curate.cli run --from score --to export            # re-run part of it (stages read the previous JSONL)
+python -m curate.cli run --shard 3/8                         # this machine's eighth of the files
+python -m http.server -d runs/sample/dataset                 # then open /review.html to review
+python -m curate.cli apply-review decisions.json             # fold human decisions back in
+pytest -q
+```
+
+Every stage writes one JSONL file, atomically. Prisma responses are cached by audio hash. Every row carries the
+config hash and code revision. A rerun gives the same dataset.
+
+## Known gaps (stated, not hidden)
+
+- **Mono overlap.** On mono audio we measure *speaker ambiguity*, not true overlapped speech. pyannote's overlap
+  detector (gated model) is the upgrade.
+- **Odia.** VoxLingua107 has no Odia, so it needs a different LID model.
+- **Calibration data.** The calibrated probability is learned from planted errors, synthetic speech and benchmark
+  matches. Real reviewer decisions (`apply-review`) are the data that should replace it over time.

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Review queue</title>
+<style>
+  :root { --bg:#fafaf9; --fg:#1c1917; --mut:#78716c; --line:#e7e5e4; --card:#fff; --ok:#15803d; --bad:#b91c1c; --warn:#b45309; --hl:#fde68a; --del:#fecaca; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0c0a09; --fg:#f5f5f4; --mut:#a8a29e; --line:#292524; --card:#1c1917; --hl:#713f12; --del:#7f1d1d; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Kannada", "Noto Sans Gujarati", sans-serif; }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:baseline; flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; }
+  header .mut { color:var(--mut); font-size:13px; }
+  main { max-width:880px; margin:0 auto; padding:20px 16px 60px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; }
+  .meta { display:flex; gap:8px; flex-wrap:wrap; font-size:13px; color:var(--mut); margin-bottom:10px; }
+  .chip { border:1px solid var(--line); border-radius:999px; padding:1px 9px; font-size:12px; }
+  .chip.issue { color:var(--warn); border-color:currentColor; }
+  audio { width:100%; margin:8px 0 14px; }
+  label { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--mut); }
+  textarea { width:100%; min-height:70px; font:inherit; font-size:18px; padding:10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+  .alt { font-size:18px; padding:10px; border-radius:8px; border:1px dashed var(--line); margin:4px 0 14px; }
+  .alt .d { background:var(--hl); border-radius:3px; }
+  .num { color:var(--bad); font-weight:600; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; margin-top:14px; }
+  button { font:inherit; padding:8px 16px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
+  button.ok { border-color:var(--ok); color:var(--ok); } button.bad { border-color:var(--bad); color:var(--bad); }
+  kbd { font-size:11px; border:1px solid var(--line); border-radius:4px; padding:0 4px; margin-left:4px; color:var(--mut); }
+  .done { color:var(--mut); font-size:13px; margin-top:16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Review queue</h1>
+  <span class="mut" id="progress"></span>
+  <span class="mut">Most valuable first: uncertain, rare language, contains numbers.</span>
+  <button id="export" style="margin-left:auto">Download decisions</button>
+</header>
+<main>
+  <div class="card" id="card">Loading review_queue.json… (serve this folder: <code>python -m http.server</code>)</div>
+  <div class="done" id="done"></div>
+</main>
+<script>
+const KEY = "review-decisions-v1";
+let queue = [], i = 0, decisions = {};
+try { decisions = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(decisions)); } catch (e) {} };
+const esc = s => (s || "").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const nums = s => esc(s).replace(/[0-9०-९೦-೯૦-૯][0-9०-९೦-೯૦-૯,]*/g, m => `<span class="num">${m}</span>`);
+
+// highlight the words in the second transcript that the first one does not contain
+function diffWords(a, b) {
+  const A = new Set((a || "").toLowerCase().split(/\s+/));
+  return (b || "").split(/\s+/).map(w => A.has(w.toLowerCase()) ? nums(w) : `<span class="d">${nums(w)}</span>`).join(" ");
+}
+
+function render() {
+  const pending = queue.filter(q => !decisions[q.segment_id]);
+  document.getElementById("progress").textContent = `${queue.length - pending.length} of ${queue.length} reviewed`;
+  if (!pending.length) { document.getElementById("card").innerHTML = "All reviewed. Download the decisions and run <code>curate apply-review</code>."; return; }
+  const q = pending[0];
+  document.getElementById("card").innerHTML = `
+    <div class="meta"><span class="chip">${q.language} · ${q.language_conf}</span><span class="chip">${q.duration_s}s</span>
+      <span class="chip">${q.speaker_id}</span><span class="chip">priority ${q.review_priority}</span>
+      ${(q.issues || []).map(x => `<span class="chip issue">${x.replace(/_/g, " ")}</span>`).join("")}</div>
+    <audio controls autoplay src="${q.audio_filepath}"></audio>
+    <label>Transcript (Prisma) — edit if needed</label>
+    <textarea id="t">${esc(q.text)}</textarea>
+    <label>Independent model (MMS) — words Prisma did not write are highlighted</label>
+    <div class="alt">${diffWords(q.text, q.mms_text) || "<i>(empty)</i>"}</div>
+    <div class="row">
+      <button class="ok" onclick="decide('accept')">Accept<kbd>Ctrl+Enter</kbd></button>
+      <button class="bad" onclick="decide('reject')">Reject<kbd>Ctrl+R</kbd></button>
+      <button onclick="decide('skip')">Skip<kbd>Ctrl+S</kbd></button>
+    </div>`;
+  window._cur = q;
+}
+
+function decide(kind) {
+  const q = window._cur, text = document.getElementById("t").value.trim();
+  decisions[q.segment_id] = { decision: kind, text, edited: text !== (q.text || "").trim(), at: new Date().toISOString() };
+  save(); render();
+}
+
+document.addEventListener("keydown", e => {
+  if (!e.ctrlKey) return;
+  if (e.key === "Enter") { e.preventDefault(); decide("accept"); }
+  if (e.key === "r") { e.preventDefault(); decide("reject"); }
+  if (e.key === "s") { e.preventDefault(); decide("skip"); }
+});
+
+document.getElementById("export").onclick = () => {
+  const blob = new Blob([JSON.stringify(decisions, null, 1)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "decisions.json"; a.click();
+};
+
+fetch("review_queue.json").then(r => r.json()).then(d => { queue = d; render(); })
+  .catch(() => { document.getElementById("card").innerHTML = "Could not load review_queue.json. Serve this folder with <code>python -m http.server</code> and open it from there."; });
+</script>
+</body>
+</html>
