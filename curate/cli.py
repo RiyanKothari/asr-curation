@@ -39,29 +39,39 @@ def run(config: str = "config.yaml", start: str = typer.Option("probe", "--from"
 
 @app.command("apply-review")
 def apply_review(decisions: str, config: str = "config.yaml"):
-    """Fold a reviewer's decisions.json (from review.html) into the manifest and training files."""
+    """Fold a reviewer's decisions.json (from review.html) into the dataset, and keep them as calibration labels."""
     import json
     from .common import read_jsonl, write_jsonl
+    from .export import finalize
+    from .text import cer
+    from .training import text_norm
     r = Run(config)
     d = json.loads(open(decisions, encoding="utf-8").read())
     out = r.path("dataset")
     rows = list(read_jsonl(out / "manifest.jsonl"))
-    n = 0
+    labels, n = [], 0
     for x in rows:
         k = d.get(x["segment_id"])
-        if k and k["decision"] in ("accept", "reject"):
-            x.update(tier=k["decision"], tier_reason="human_review", needs_review=False,
-                     text=k["text"] if k["decision"] == "accept" else x["text"], human_edited=k.get("edited", False))
-            n += 1
-    write_jsonl(out / "manifest.jsonl", rows)
-    by = {}
-    for x in rows:
-        if x["tier"] == "accept":
-            by.setdefault(x["language"], []).append({"audio_filepath": x["audio_filepath"], "duration": x["duration_s"],
-                                                     "text": x["text"], "lang": x["language"]})
-    for lang, items in by.items():
-        write_jsonl(out / f"train_{lang}.jsonl", items)
-    typer.echo(f"applied {n} human decisions")
+        if not k or k.get("decision") not in ("accept", "reject"):
+            continue
+        before = x["text"]
+        if k["decision"] == "accept":
+            text = (k.get("text") or before).strip()
+            x.update(tier="accept", tier_reason="human_review", needs_review=False, text=text, text_norm=text_norm(text),
+                     human_edited=text != before)
+        else:
+            x.update(tier="reject", tier_reason="human_review", needs_review=False)
+        n += 1
+        # a reviewer's verdict on the machine transcript is the best calibration label there is
+        good = k["decision"] == "accept" and cer(x["text"], before) <= 0.10
+        labels.append({"segment_id": x["segment_id"], "decision": k["decision"], "label_good": int(good),
+                       "cer_machine_vs_human": round(cer(x["text"], before), 3) if k["decision"] == "accept" else None})
+    finalize(r, rows, out)
+    p = r.path("human_labels.jsonl")
+    old = {x["segment_id"]: x for x in read_jsonl(p)} if p.exists() else {}
+    old.update({x["segment_id"]: x for x in labels})
+    write_jsonl(p, list(old.values()))
+    typer.echo(f"applied {n} human decisions; {len(old)} human labels kept for calibration (used by the next selftest)")
 
 
 @app.command()

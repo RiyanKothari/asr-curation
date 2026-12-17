@@ -27,20 +27,22 @@ import numpy as np
 import soundfile as sf
 
 from . import lid as lidmod
-from .asr import mms_pass
+from .asr import best_of_two, mms_pass
 from .audio import snr_db
 from .channel.sim import PRESETS, apply_channel
 from .channel._audio import resample
 from .common import ROOT, Run, read_jsonl, write_jsonl
 from .gnani import Prisma, Timbre, load_env
 from .score import features, score_row
-from .text import cer
+from .text import NUMBER_UNITS, cer
 
 KINDS = ["truncate", "drop_middle", "swap_words", "hallucinated_tail", "repetition_loop", "change_number",
          "misaligned_label", "wrong_language"]
 WRONG = {"hi": "kn-IN", "kn": "hi-IN", "gu": "hi-IN", "bn": "hi-IN", "ta": "hi-IN", "te": "hi-IN", "ml": "hi-IN",
          "mr": "kn-IN", "pa": "hi-IN", "or": "hi-IN", "en": "hi-IN", "ur": "kn-IN"}
-FEATS = ["fit", "agree_cer", "cps", "script_share", "len_ratio", "ngram_repeat", "max_word_run", "oov", "unexplained_s"]
+BASE: dict = {}
+FEATS = ["fit", "agree_excess", "cps", "script_share", "len_ratio", "ngram_repeat", "max_word_run", "oov", "unexplained_s",
+         "weakest_word"]
 
 
 def corrupt(kind: str, row: dict, pool: list[str], rng: random.Random, prisma: Prisma) -> str | None:
@@ -61,10 +63,17 @@ def corrupt(kind: str, row: dict, pool: list[str], rng: random.Random, prisma: P
         tail = " ".join(w[-2:]) if len(w) >= 2 else row["prisma_text"]
         return row["prisma_text"] + (" " + tail) * 5
     if kind == "change_number":
-        if len(w) < 3:
+        # the realistic error: one spoken number heard as another ("ಮೂರು" -> "ಐದು"); in call data that is a wrong
+        # amount, date or account digit. Clips without a number word get one spoken number inserted instead.
+        units = NUMBER_UNITS.get(row["language"], [])
+        hits = [i for i, t in enumerate(w) if t in units]
+        if hits and len(units) > 1:
+            i = rng.choice(hits)
+            return " ".join(w[:i] + [rng.choice([u for u in units if u != w[i]])] + w[i + 1:])
+        if len(w) < 3 or not units:
             return None
         i = rng.randrange(len(w))
-        return " ".join(w[:i] + [str(rng.randint(1000, 99999))] + w[i:])
+        return " ".join(w[:i] + [rng.choice(units[1:])] + w[i:])
     if kind == "misaligned_label":
         return rng.choice([p for p in pool if p != row["prisma_text"]] or [None])
     if kind == "wrong_language":
@@ -92,7 +101,7 @@ def canaries(r: Run, rows: list[dict], prisma: Prisma, rng: random.Random) -> li
         m = mms_pass(x, row["mms_lang"], bad)
         planted = {k: v for k, v in row.items() if k not in ("signals", "issues", "issue_severity", "quality", "tier",
                                                               "tier_reason", "review_priority", "_abs")}
-        s = score_row(planted | {"prisma_text": bad, "fit_prisma": m["fit_prisma"], "oov_prisma": m["oov_prisma"], "unexplained_speech_s": m["unexplained_speech_s"]}, r.cfg)
+        s = score_row(planted | {"prisma_text": bad} | m, r.cfg, BASE)     # every acoustic signal recomputed on the bad text
         out.append({"kind": kind, "segment_id": row["segment_id"], "language": row["language"], "original": row["prisma_text"],
                     "planted": bad, "tier": s["tier"], "reason": s["tier_reason"], "issues": s["issues"],
                     "caught": s["tier"] != "accept", "signals": s["signals"], "label_good": 0})
@@ -130,25 +139,32 @@ def known_answer(r: Run, rows: list[dict], prisma: Prisma, rng: random.Random, p
         seg_rows.append({"segment_id": f"ka_{i:04d}", "file_id": f"ka_{i:04d}", "speaker_id": f"ka_{i:04d}",
                          "audio_path": str(p.relative_to(r.work)), "duration_s": d, "overlap_frac": 0.0,
                          "snr_db": snr_db(it["audio"]), "clipped_frac": float(np.mean(np.abs(it["audio"]) >= 0.999))})
-    P = lidmod.audio_lid(seg_rows, r, r.cfg["lid"]["languages"])
-    seg_rows = lidmod.with_priors(seg_rows, P, r.cfg["lid"]["languages"], r.cfg["lid"])   # one speaker each: no prior help
+    seg_rows = lidmod.resolve(seg_rows, r, prisma)    # the same language decision as the real data (no speaker prior)
     out = []
     for it, s in zip(items, seg_rows):
         x = it["audio"]
-        ptxt = (prisma.transcribe(x, 16000, s["prisma_lang"]).get("transcript") or "").strip()
-        m = mms_pass(x, s["mms_lang"], ptxt)
-        sc = score_row(s | {"prisma_text": ptxt, "prisma_error": None} | m, r.cfg)
+        o = prisma.transcribe(x, 16000, s["prisma_lang"])
+        fixed = (o.get("transcript") or "").strip()
+        res = best_of_two(x, s, fixed, o.get("model"))           # exactly what the real data gets
+        ptxt = res["prisma_text"]
+        sc = score_row(s | {"prisma_error": None} | res, r.cfg, BASE)
         true_cer = cer(it["truth"], ptxt)
+        auto = (s.get("prisma_auto_text") or "").strip()
         out.append({"segment_id": s["segment_id"], "profile": it["profile"], "true_lang": it["true_lang"],
                     "lid": s["language"], "lid_ok": s["language"] == it["true_lang"], "truth": it["truth"],
+                    "lid_voxlingua": s["lid_audio"], "lid_prisma_auto": s["lid_prisma"],
                     "prisma_text": ptxt, "true_cer": round(true_cer, 3), "tier": sc["tier"], "reason": sc["tier_reason"],
+                    "true_cer_fixed": round(cer(it["truth"], fixed), 3),
+                    "true_cer_auto": round(cer(it["truth"], auto), 3) if auto else None,
+                    "text_source": res.get("text_source"), "version_winner": res.get("version_winner"),
                     "issues": sc["issues"], "signals": sc["signals"], "label_good": int(true_cer <= 0.10)})
     return out
 
 
 def featvec(sig: dict) -> list[float]:
-    return [sig["fit"], sig["agree_cer"], min(sig["cps"], 40), sig["script_share"], min(sig["len_ratio"], 4),
-            sig["ngram_repeat"], min(sig["max_word_run"], 8), sig.get("oov", 0.0), min(sig.get("unexplained_s", 0.0), 5)]
+    return [sig["fit"], max(0.0, sig["agree_cer"] - sig.get("agree_base", 0.25)), min(sig["cps"], 40), sig["script_share"],
+            min(sig["len_ratio"], 4), sig["ngram_repeat"], min(sig["max_word_run"], 8), sig.get("oov", 0.0),
+            min(sig.get("unexplained_s", 0.0), 5), max(sig.get("weakest_word", 0.0), -20)]
 
 
 def calibrate(examples: list[dict]):
@@ -176,15 +192,25 @@ def run(r: Run) -> list[dict]:
     load_env(ROOT / ".env"); load_env(ROOT.parent / "Agnani" / ".env")
     rng = random.Random(r.cfg["selftest"]["seed"])
     prisma = Prisma(r.path("cache/prisma"))
+    from .asr import use_cache
+    use_cache(r.path("cache/mms"))
     rows = list(read_jsonl(r.path("04_scored.jsonl")))
+    bp = r.path("04_agree_base.json")
+    BASE.clear(); BASE.update(json.loads(bp.read_text()) if bp.exists() else {})   # same baselines as the real data
     can = canaries(r, rows, prisma, rng)
     ka = known_answer(r, rows, prisma, rng)
     # real speech with a human reference (FLEURS matches): the most trustworthy labels we have
     real = [{"signals": x["signals"], "label_good": int(x["benchmark_match"]["prisma_cer_vs_reference"] <= 0.10)}
             for x in rows if x.get("benchmark_match")]
-    clf, cal = calibrate(can + ka + real)
+    # reviewers' verdicts from earlier rounds (curate apply-review): real call audio, real labels
+    hp = r.path("human_labels.jsonl")
+    sig = {x["segment_id"]: x["signals"] for x in rows}
+    human = [{"signals": sig[h["segment_id"]], "label_good": h["label_good"]}
+             for h in (read_jsonl(hp) if hp.exists() else []) if h["segment_id"] in sig]
+    clf, cal = calibrate(can + ka + real + human)
     if cal:
-        cal["sources"] = {"planted_bad": len(can), "known_answer": len(ka), "real_speech_with_reference": len(real)}
+        cal["sources"] = {"planted_bad": len(can), "known_answer": len(ka), "real_speech_with_reference": len(real),
+                          "human_review": len(human)}
     if clf is not None:
         for x in rows:
             x["p_good"] = round(float(clf.predict_proba([featvec(x["signals"])])[0, 1]), 3)
@@ -200,9 +226,15 @@ def run(r: Run) -> list[dict]:
                      "by_kind": {k: {"caught": v[0], "planted": v[1]} for k, v in sorted(by_kind.items())}},
         "known_answer": {
             "items": len(ka), "lid_accuracy": round(np.mean([k["lid_ok"] for k in ka]), 3) if ka else None,
+            "lid_accuracy_by_source": {src: round(float(np.mean([k[f] == k["true_lang"] for k in ka])), 3) if ka else None
+                                       for src, f in (("voxlingua_alone", "lid_voxlingua"), ("prisma_auto_alone", "lid_prisma_auto"),
+                                                      ("fused", "lid"))},
             "tiers": dict(Counter(k["tier"] for k in ka)),
             "true_cer_of_accepted": round(float(np.mean([k["true_cer"] for k in acc])), 3) if acc else None,
             "true_cer_of_all": round(float(np.mean([k["true_cer"] for k in ka])), 3) if ka else None,
+            "true_cer_by_text": {"prisma_fixed_code_v2.5": round(float(np.mean([k["true_cer_fixed"] for k in ka])), 3),
+                                 "prisma_auto_v3.0": round(float(np.mean([k["true_cer_auto"] for k in ka if k["true_cer_auto"] is not None])), 3),
+                                 "chosen_by_audio": round(float(np.mean([k["true_cer"] for k in ka])), 3)} if ka else None,
             "precision_accept": round(np.mean([k["label_good"] for k in acc]), 3) if acc else None,
             "recall_good": round(np.mean([k["tier"] == "accept" for k in good]), 3) if good else None,
             "by_profile": {p: {"n": len(v), "true_cer": round(float(np.mean([k["true_cer"] for k in v])), 3),

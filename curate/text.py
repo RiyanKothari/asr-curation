@@ -90,5 +90,35 @@ INDIC_DIGITS = str.maketrans("०१२३४५६७८९০১২৩৪৫�
                              "0123456789" * 6)
 
 
-def numbers(text: str) -> list[str]:
-    return [m.replace(",", "") for m in DIGITS.findall(text.translate(INDIC_DIGITS))]
+# Spoken numbers. Prisma's verbatim mode writes numbers as words (no digit appeared in 2,954 transcripts of this
+# sample), so a number check that only looks for digits sees nothing. Units first (0-10), then scale words.
+# Exact-token matching: inflected forms ("ಮೂರನೇ", "তিনটে") are not caught, a known limit.
+NUMBER_WORDS = {
+    "hi": "शून्य एक दो तीन चार पांच पाँच छह छः सात आठ नौ दस | सौ हज़ार हजार लाख करोड़",
+    "mr": "शून्य एक दोन तीन चार पाच सहा सात आठ नऊ दहा | शंभर हजार लाख कोटी",
+    "gu": "શૂન્ય એક બે ત્રણ ચાર પાંચ છ સાત આઠ નવ દસ | સો હજાર લાખ કરોડ",
+    "bn": "শূন্য এক দুই তিন চার পাঁচ ছয় সাত আট নয় দশ | একশো হাজার লাখ কোটি",
+    "pa": "ਸਿਫ਼ਰ ਇੱਕ ਦੋ ਤਿੰਨ ਚਾਰ ਪੰਜ ਛੇ ਸੱਤ ਅੱਠ ਨੌਂ ਦਸ | ਸੌ ਹਜ਼ਾਰ ਲੱਖ ਕਰੋੜ",
+    "kn": "ಸೊನ್ನೆ ಒಂದು ಎರಡು ಮೂರು ನಾಲ್ಕು ಐದು ಆರು ಏಳು ಎಂಟು ಒಂಬತ್ತು ಹತ್ತು | ನೂರು ಸಾವಿರ ಲಕ್ಷ ಕೋಟಿ",
+    "ta": "பூஜ்ஜியம் ஒன்று இரண்டு மூன்று நான்கு ஐந்து ஆறு ஏழு எட்டு ஒன்பது பத்து | நூறு ஆயிரம் லட்சம் கோடி",
+    "te": "సున్నా ఒకటి రెండు మూడు నాలుగు ఐదు ఆరు ఏడు ఎనిమిది తొమ్మిది పది | వంద వెయ్యి లక్ష కోటి",
+    "ml": "പൂജ്യം ഒന്ന് രണ്ട് മൂന്ന് നാല് അഞ്ച് ആറ് ഏഴ് എട്ട് ഒമ്പത് പത്ത് | നൂറ് ആയിരം ലക്ഷം കോടി",
+    "en": "zero one two three four five six seven eight nine ten | hundred thousand lakh crore",
+}
+NUMBER_UNITS = {k: v.split("|")[0].split() for k, v in NUMBER_WORDS.items()}
+NUMBER_SET = {k: set(v.replace("|", " ").split()) for k, v in NUMBER_WORDS.items()}
+
+
+def _words(text: str) -> list[str]:
+    return "".join(" " if unicodedata.category(c).startswith(("P", "S")) else c for c in text).lower().split()
+
+
+def number_words(text: str, lang: str | None) -> list[str]:
+    if not lang or lang not in NUMBER_SET:
+        return []
+    return [w for w in _words(text) if w in NUMBER_SET[lang]]
+
+
+def numbers(text: str, lang: str | None = None) -> list[str]:
+    """Digits (any Indian script, normalised to 0-9) and, given the language, spoken number words."""
+    return [m.replace(",", "") for m in DIGITS.findall(text.translate(INDIC_DIGITS))] + number_words(text, lang)

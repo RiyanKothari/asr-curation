@@ -66,6 +66,20 @@ def build(r: Run) -> str:
     dup = sum(1 for x in man if x.get("duplicate_of"))
     add(f"Duplicate audio removed: {dup}.\n")
 
+    ab = r.path("dataset/model_ab.json")
+    if ab.exists():
+        ab = json.loads(ab.read_text(encoding="utf-8"))
+        add("## 2b. Two Prisma versions, compared without labels\n")
+        add("Every segment is transcribed by Prisma with its language code (v2.5) and by Prisma's auto mode (v3.0). Where the "
+            "texts differ, MMS scores both against the audio and the better-supported one becomes the label. Aggregated, "
+            "this is an A/B test of the two versions on real call audio with no human transcription.\n")
+        add("| language | identical | v3.0 auto better | v2.5 better | too close to call |\n|---|---|---|---|---|")
+        for l, c in sorted(ab.items(), key=lambda kv: (kv[0] == "_all", -sum(kv[1].values()))):
+            add(f"| {'**all**' if l == '_all' else l} | {c.get('same', 0)} | {c.get('auto', 0)} | {c.get('fixed_code', 0)} | {c.get('tie', 0)} |")
+        n_hard = sum(1 for _ in open(r.path("dataset/hard_cases.jsonl"), encoding="utf-8")) if r.path("dataset/hard_cases.jsonl").exists() else 0
+        add(f"\n`dataset/hard_cases.jsonl`: {n_hard} segments where the versions differ by 30%+ CER, with both texts and the "
+            "acoustic verdict: an evaluation set for the next model.\n")
+
     bm = [x for x in man if x.get("benchmark_match")]
     add("## 3. Benchmark sentences found (FLEURS dev/test)\n")
     if bm:
@@ -95,6 +109,14 @@ def build(r: Run) -> str:
         add(f"\n### Known-answer audio: {k['items']} clips\n")
         add("Timbre speaks known sentences; Diapason's phone-line simulator degrades them; the pipeline runs blind.\n")
         add(f"- Language ID correct: **{k['lid_accuracy']}**")
+        if k.get("lid_accuracy_by_source"):
+            b = k["lid_accuracy_by_source"]
+            add(f"  - by source: VoxLingua alone {b['voxlingua_alone']}, Prisma auto-detect alone {b['prisma_auto_alone']}, "
+                f"fused **{b['fused']}** (no speaker prior on these single clips; real recordings also get one)")
+        if k.get("true_cer_by_text"):
+            t = k["true_cer_by_text"]
+            add(f"- True CER by transcript: Prisma with language code (v2.5) {t['prisma_fixed_code_v2.5']}, Prisma auto "
+                f"mode (v3.0) {t['prisma_auto_v3.0']}, **the one the audio supported better: {t['chosen_by_audio']}**")
         add(f"- True CER of everything Prisma produced: {k['true_cer_of_all']}; of what the pipeline **accepted**: "
             f"**{k['true_cer_of_accepted']}**")
         add(f"- Precision of accept (share of accepted with CER ≤ 10%): {k['precision_accept']}; recall of good "

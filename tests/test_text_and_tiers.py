@@ -71,3 +71,35 @@ def test_overlap_goes_to_review_or_reject():
 def test_number_without_good_fit_needs_a_person():
     s = score_row(seg(prisma_text="ನಿಮ್ಮ ಬಾಕಿ 45000 ರೂಪಾಯಿ ಇದೆ", mms_text="ನಿಮ್ಮ ಬಾಕಿ ರೂಪಾಯಿ ಇದೆ", fit_prisma=-0.8), CFG)
     assert "unverified_number" in s["issues"] and s["tier"] != "accept"
+
+
+def test_spoken_numbers():
+    from curate.text import numbers
+    assert numbers("ಮೂರು ಸಾವಿರ ರೂಪಾಯಿ ಕೊಡಿ", "kn") == ["ಮೂರು", "ಸಾವಿರ"]
+    assert numbers("मुझे पाँच मिनट दो।", "hi") == ["पाँच", "दो"]
+    assert numbers("मुझे पाँच मिनट दो।") == []          # no language: digits only
+    assert numbers("call me at 5", "en") == ["5"]
+
+
+def test_agreement_is_judged_against_the_language_noise_floor():
+    noisy = seg(mms_text="ಈಸ್ಟರ್ ವಾರಂತ್ಯದಲಿ ಹೆಚಿನ ಸಂಪ್ರದಾಯಿಕ ಚರ್ಚುಗಳ")   # MMS's usual spelling slips
+    from curate.text import cer
+    c = cer(noisy["prisma_text"], noisy["mms_text"])
+    strict = score_row(noisy, CFG, {"kn": max(0.0, c - 0.3)})    # a language where MMS is usually near-perfect
+    lenient = score_row(noisy, CFG, {"kn": c})                    # this much disagreement is typical here
+    assert strict["tier"] != "accept"          # same disagreement: not good enough where MMS is usually exact...
+    assert lenient["tier"] == "accept"         # ...but normal where MMS always slips this much
+
+
+def test_unheard_number_word_goes_to_review():
+    s = score_row(seg(prisma_text="ನಿಮ್ಮ ಬಾಕಿ ಮೂರು ಸಾವಿರ ರೂಪಾಯಿ",
+                      word_check=[["ನಿಮ್ಮ", -0.2], ["ಬಾಕಿ", -0.4], ["ಮೂರು", -9.5], ["ಸಾವಿರ", -0.3], ["ರೂಪಾಯಿ", -0.1]],
+                      weakest_word=-9.5), CFG)
+    assert "number_not_heard" in s["issues"] and s["tier"] == "review"
+
+
+def test_agreement_baselines_use_only_well_fitting_segments():
+    from curate.score import agreement_baselines
+    rows = [{"language": "kn", "fit_prisma": -0.1, "prisma_text": "ಅಬಕ", "mms_text": "ಅಬಕ"}] * 25 + \
+           [{"language": "kn", "fit_prisma": -3.0, "prisma_text": "ಅಬಕ", "mms_text": "ಜಜಜ"}] * 100
+    assert agreement_baselines(rows)["kn"] == 0.0

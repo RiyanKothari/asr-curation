@@ -22,13 +22,14 @@ or "review" (a person should listen). The tier then follows a fixed precedence (
 
 from __future__ import annotations
 
+import json
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 
 import numpy as np
 
 from .common import Run, read_jsonl, write_jsonl
-from .text import LANG_SCRIPT, cer, normalize, numbers, repetition, script_mix
+from .text import LANG_SCRIPT, NUMBER_SET, cer, normalize, numbers, repetition, script_mix
 
 
 def clip01(v: float) -> float:
@@ -55,7 +56,10 @@ def features(row: dict) -> dict:
         **rep,
         "oov": row.get("oov_prisma") or 0.0,
         "unexplained_s": row.get("unexplained_speech_s") or 0.0,
-        "numbers": numbers(p),
+        "weakest_word": row["weakest_word"] if row.get("weakest_word") is not None else 0.0,
+        "numbers": numbers(p, row.get("language")),
+        "number_word_scores": [sc for w, sc in (row.get("word_check") or [])
+                               if sc is not None and (w in NUMBER_SET.get(row.get("language"), ()) or any(ch.isdigit() for ch in w))],
     }
 
 
@@ -90,8 +94,13 @@ def detect(row: dict, f: dict, cfg: dict) -> list[tuple[str, str]]:
         issues.append(("text_does_not_match_audio", "reject"))
     elif f["fit"] < -1.0:
         issues.append(("weak_acoustic_fit", "review"))
-    if f["numbers"] and f["fit"] < -0.6:
-        issues.append(("unverified_number", "review"))           # an amount or ID nobody can vouch for
+    sc = cfg["score"]
+    if f["number_word_scores"] and min(f["number_word_scores"]) < sc.get("number_word_min", -6.0):
+        issues.append(("number_not_heard", "review"))            # the audio does not support this amount, date or ID
+    elif f["numbers"] and f["fit"] < -0.6:
+        issues.append(("unverified_number", "review"))
+    if f["weakest_word"] < sc.get("word_min", -15.0):
+        issues.append(("word_not_heard", "review"))              # one word the audio flatly contradicts
     if row["overlap_frac"] > 0.6:
         issues.append(("overlapping_speech", "reject"))
     elif row["overlap_frac"] > 0.2:
@@ -109,9 +118,19 @@ def detect(row: dict, f: dict, cfg: dict) -> list[tuple[str, str]]:
     return issues
 
 
+def excess_disagreement(f: dict, base: float) -> float:
+    """How much more MMS disagrees with Prisma than it typically does in this language when Prisma's text fits.
+
+    MMS decodes without a language model, so on conversational Indic speech its own transcript is often a phonetic
+    guess (measured: median CER vs Prisma 0.17 Hindi, 0.23 Kannada, 0.33 Gujarati, on well-fitting segments). An
+    absolute threshold therefore punishes languages where MMS is weak, not transcripts that are wrong.
+    """
+    return max(0.0, f["agree_cer"] - base)
+
+
 def quality(row: dict, f: dict) -> float:
     fit_term = clip01((f["fit"] + 2.0) / 2.0)                    # fit 0 -> 1, fit -2 -> 0
-    agree_term = clip01((0.7 - f["agree_cer"]) / 0.6)            # CER 0.1 -> 1, 0.7 -> 0 (MMS alone is noisier than Prisma)
+    agree_term = clip01(1 - excess_disagreement(f, f["agree_base"]) / 0.4)   # typical for the language -> 1
     q = 0.55 * fit_term + 0.45 * agree_term
     if row["language_conf"] < 0.8:
         q *= 0.9
@@ -123,7 +142,8 @@ def quality(row: dict, f: dict) -> float:
 def tier(issues: list[tuple[str, str]], f: dict, q: float, cfg: dict) -> tuple[str, str]:
     if any(s == "reject" for _, s in issues):
         return "reject", next(n for n, s in issues if s == "reject")
-    fit_ok, agree_ok = f["fit"] > -0.6, f["agree_cer"] < 0.35
+    fit_ok = f["fit"] > -0.6
+    agree_ok = excess_disagreement(f, f["agree_base"]) < cfg["score"].get("agree_margin", 0.25)
     if fit_ok != agree_ok:
         return "review", "models_disagree" if fit_ok else "fit_disagrees_with_agreement"
     if issues:
@@ -150,8 +170,25 @@ def review_priority(rows: list[dict]) -> None:
         r["review_priority"] = round((0.4 + uncertainty) * (0.5 + rarity) * (1.5 if r["signals"]["numbers"] else 1.0), 3)
 
 
-def score_row(row: dict, cfg: dict) -> dict:
+def agreement_baselines(rows: list[dict], min_n: int = 20) -> dict[str, float]:
+    """Per language: median Prisma-vs-MMS CER over segments whose text fits the audio well (fit >= -0.3).
+
+    A median of the well-fitting segments, so it measures MMS's own noise floor, not a quota of what passes.
+    """
+    by = defaultdict(list)
+    for x in rows:
+        if x.get("fit_prisma") is not None and x["fit_prisma"] >= -0.3 and x.get("prisma_text") and x.get("mms_text"):
+            by[x["language"]].append(cer(x["prisma_text"], x["mms_text"]))
+    allv = [v for vs in by.values() for v in vs]
+    base = {"_all": round(float(np.median(allv)), 3) if allv else 0.25}
+    base.update({l: round(float(np.median(v)), 3) for l, v in by.items() if len(v) >= min_n})
+    return base
+
+
+def score_row(row: dict, cfg: dict, base: dict | None = None) -> dict:
     f = features(row)
+    base = base or {}
+    f["agree_base"] = base.get(row.get("language"), base.get("_all", 0.25))
     issues = detect(row, f, cfg)
     q = quality(row, f)
     t, why = tier(issues, f, q, cfg)
@@ -160,7 +197,11 @@ def score_row(row: dict, cfg: dict) -> dict:
 
 
 def run(r: Run) -> list[dict]:
-    rows = [score_row(x, r.cfg) for x in read_jsonl(r.path("03_asr.jsonl"))]
+    raw = list(read_jsonl(r.path("03_asr.jsonl")))
+    base = agreement_baselines(raw)
+    r.path("04_agree_base.json").write_text(json.dumps(base, indent=1))
+    print("MMS noise floor (median CER vs Prisma on well-fitting segments):", base)
+    rows = [score_row(x, r.cfg, base) for x in raw]
     review_priority(rows)
     write_jsonl(r.path("04_scored.jsonl"), rows)
     c = Counter(x["tier"] for x in rows)

@@ -25,7 +25,9 @@ lid:
   prior_weight: 0.6               # how much the speaker's/recording's language counts for short turns
   switch_conf: 0.9                # audio LID needed to move a segment off its speaker's language (English exempt)
   prior_min: 0.6                  # ...and only when the speaker's language is itself clear
-  languages: [hi, kn, gu, bn, ta, te, ml, mr, pa, en, ur]   # VoxLingua107 has no Odia: it needs a different LID model
+  prisma_auto: true          # Gnani's own language detection (indic-auto) as a second, stronger LID signal
+  prisma_auto_acc: 0.9       # its reliability, measured 0.92 on known-answer audio (rounded down)
+  languages: [hi, kn, gu, bn, ta, te, ml, mr, pa, en]   # VoxLingua107 has no Odia: it needs a different LID model
 
 asr:
   primary: prisma                 # Gnani's own model

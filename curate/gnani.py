@@ -56,17 +56,17 @@ def _post(client: httpx.Client, url: str, attempts: int = 5, **kw) -> httpx.Resp
     while True:
         try:
             resp = client.post(url, **kw)
-        except httpx.ConnectError:
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteTimeout, httpx.RemoteProtocolError):
             if i == attempts - 1:
                 raise
-            time.sleep(min(8, 0.5 * 2**i)); i += 1
+            time.sleep(min(30, 1.0 * 2**i)); i += 1
             continue
         if resp.status_code == 429 and "1 active request" in resp.text:   # one request per key: a queue, poll it
             time.sleep(0.15)
             continue
         if resp.status_code not in RETRY_STATUS or i == attempts - 1:
             return resp
-        time.sleep(min(8, 0.5 * 2**i)); i += 1
+        time.sleep(min(30, 1.0 * 2**i)); i += 1   # 1, 2, 4, 8, 16 s: rides out a gateway blip
 
 
 def _check(resp: httpx.Response) -> None:

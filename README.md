@@ -16,12 +16,13 @@ key. The results, and every number below, are produced by the run itself (`runs/
 flowchart LR
   A[raw recordings<br/>any rate, mono/stereo] --> P[0 probe<br/>real bandwidth, clipping,<br/>dead channels, route]
   P --> S[1 segment<br/>stereo: channel = speaker<br/>mono: VAD + ECAPA clusters<br/>1–20 s, cut at pauses]
-  S --> L[2 language ID<br/>VoxLingua107 + speaker prior<br/>switch only on strong evidence]
+  S --> L[2 language ID<br/>VoxLingua107 × Prisma auto-detect<br/>× speaker prior]
   L --> T[3 transcribe]
-  T --> PR[Prisma<br/>Gnani production ASR]
+  T --> PR[Prisma v2.5 language code<br/>+ Prisma v3.0 auto mode]
   T --> MM[MMS-1b-all<br/>independent model]
-  PR --> SC
-  MM --> SC[4–6 score<br/>acoustic fit · unexplained speech<br/>agreement · script · rate · loops]
+  PR --> CH[keep the version<br/>the audio supports]
+  MM --> CH
+  CH --> SC[4–6 score<br/>whole-clip fit · per-word fit<br/>unexplained speech · agreement<br/>script · rate · loops · numbers]
   SC --> TI{tier}
   TI -->|all agree| ACC[accept]
   TI -->|conflict / doubt| REV[review queue<br/>ranked by value]
@@ -38,8 +39,8 @@ flowchart LR
 |---|---|---|---|
 | 0 | `probe` | (metadata) | Measures every file instead of trusting its header: real bandwidth, clipping, level, dead channels, stereo layout. Picks a segmentation route per file. |
 | 1 | `segment` | **Q1** | **Stereo calls**: each channel is one party, so speaker separation is exact and free; crosstalk is measured from the other channel. **Mono conversations**: Silero voice activity, then ECAPA speaker embeddings clustered over 1.5 s windows. **Short clips**: silence trimmed. Cuts land at pauses, 1–20 s, never across a speaker change. |
-| 2 | `lid` | **Q2** | VoxLingua107 audio LID per segment, plus a speaker prior and a recording prior. Short turns lean on the prior. A segment leaves its speaker's language only on confident evidence, or for English: calls switch between a regional language and English, rarely between two regional languages. |
-| 3 | `asr` | **Q3** | Two independent transcripts: **Prisma** (Gnani's production model) and **Meta MMS-1b-all** (trained on different data). MMS also scores Prisma's exact text against the audio (below). |
+| 2 | `lid` | **Q2** | Three kinds of evidence multiplied together: VoxLingua107 audio LID; **Gnani's own detector** (Prisma's `indic-auto` mode returns the language it heard), weighted by its measured reliability; and a speaker and recording prior. Short turns lean on the prior. A segment leaves its speaker's language only on confident evidence, or for English: calls switch between a regional language and English, rarely between two regional languages. |
+| 3 | `asr` | **Q3** | **Two Gnani model versions** (Prisma with the language code, v2.5; Prisma auto mode, v3.0) and **one independent model** (Meta MMS-1b-all, different training data). MMS scores each Prisma text against the audio and the better-supported one becomes the label. Aggregated, that is a label-free A/B test of the two Prisma versions. |
 | 4–6 | `score` | **Q4, Q5, Q6** | Signals become named issues, issues become tiers under a fixed precedence. A calibrated model turns the signals into P(usable). |
 | — | `bench` | (training hygiene) | Matches every transcript against FLEURS dev/test sentences. Matches are kept out of training, and their human references become a real-speech answer key. |
 | — | `selftest` | **evidence** | Planted bad transcripts, known-answer audio through simulated phone lines, calibration. |
@@ -47,8 +48,8 @@ flowchart LR
 
 ### Q4–Q5: how a transcript is judged without a reference
 
-Prisma returns **text only: no confidence, no timestamps**, so confidence has to be built. Four independent kinds of
-evidence are used:
+Prisma returns **text only: no confidence, no timestamps**, so confidence has to be built. Five kinds of evidence are
+used:
 
 1. **Acoustic fit.** The CTC log-likelihood of Prisma's exact characters under MMS's acoustic model, per audio frame,
    relative to MMS's own best path. About 0 means the audio sounds like the text. Wrong words, made-up text and the
@@ -56,10 +57,16 @@ evidence are used:
 2. **Unexplained speech.** Prisma's text is force-aligned to the audio, and the pipeline measures the seconds of speech
    that no character accounts for. A truncated transcript, or one with the middle dropped, leaves speech uncovered.
    (Acoustic fit alone misses truncation: the words that remain still fit.)
-3. **Cross-model agreement.** The character error rate between Prisma and MMS. Characters, not words, because Indian
-   scripts and agglutinative languages tokenise poorly into words.
-4. **Text sanity.** The script matches the language, the speaking rate (characters per second) is physically possible,
-   there are no decoding loops (repeated n-grams, over-compressible text), and numbers carry acoustic backing.
+3. **Per-word fit.** The same alignment, scored word by word. The whole-clip fit averages over hundreds of frames, so
+   one wrong word (an amount, a name) vanishes in it; scored on its own, a word the audio does not contain stands out.
+   Every **spoken number** (Prisma writes numbers as words: not one digit in this sample) must be heard, or the
+   segment goes to a person. The review page underlines the words the audio does not support.
+4. **Cross-model agreement, against that model's own noise floor.** The character error rate between Prisma and MMS,
+   judged relative to how much MMS usually disagrees in that language when Prisma's text fits (MMS decodes without a
+   language model, and on conversational Indic speech it is often the one that is wrong). Characters, not words,
+   because Indian scripts and agglutinative languages tokenise poorly into words.
+5. **Text sanity.** The script matches the language, the speaking rate (characters per second) is physically possible,
+   and there are no decoding loops (repeated n-grams, over-compressible text).
 
 ### Q6: when signals disagree
 

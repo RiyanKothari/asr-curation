@@ -23,6 +23,9 @@
   .alt { font-size:18px; padding:10px; border-radius:8px; border:1px dashed var(--line); margin:4px 0 14px; }
   .alt .d { background:var(--hl); border-radius:3px; }
   .num { color:var(--bad); font-weight:600; }
+  .w1 { text-decoration: underline wavy var(--warn); text-underline-offset:4px; }
+  .w2 { text-decoration: underline wavy var(--bad); text-underline-offset:4px; background:var(--hl); border-radius:3px; }
+  .legend2 { font-size:12px; color:var(--mut); margin:-8px 0 12px; }
   .row { display:flex; gap:10px; flex-wrap:wrap; margin-top:14px; }
   button { font:inherit; padding:8px 16px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--fg); cursor:pointer; }
   button.ok { border-color:var(--ok); color:var(--ok); } button.bad { border-color:var(--bad); color:var(--bad); }
@@ -55,6 +58,13 @@ function diffWords(a, b) {
   return (b || "").split(/\s+/).map(w => A.has(w.toLowerCase()) ? nums(w) : `<span class="d">${nums(w)}</span>`).join(" ");
 }
 
+// each word of Prisma's transcript, marked by how well the audio supports it (forced alignment under MMS)
+function heard(wc) {
+  if (!wc || !wc.length) return "";
+  return wc.map(([w, sc]) => sc === null ? `<span title="not checkable">${esc(w)}</span>`
+    : `<span class="${sc < -8 ? "w2" : sc < -3 ? "w1" : ""}" title="audio support ${sc}">${nums(w)}</span>`).join(" ");
+}
+
 function render() {
   const pending = queue.filter(q => !decisions[q.segment_id]);
   document.getElementById("progress").textContent = `${queue.length - pending.length} of ${queue.length} reviewed`;
@@ -67,6 +77,9 @@ function render() {
     <audio controls autoplay src="${q.audio_filepath}"></audio>
     <label>Transcript (Prisma) — edit if needed</label>
     <textarea id="t">${esc(q.text)}</textarea>
+    ${q.word_check ? `<label>What the audio supports — underlined words are weakly or not heard</label>
+    <div class="alt">${heard(q.word_check)}</div>
+    <div class="legend2"><span class="w1">weak</span> · <span class="w2">not heard</span> · hover a word for its score</div>` : ""}
     <label>Independent model (MMS) — words Prisma did not write are highlighted</label>
     <div class="alt">${diffWords(q.text, q.mms_text) || "<i>(empty)</i>"}</div>
     <div class="row">

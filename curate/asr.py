@@ -68,7 +68,36 @@ def set_lang(lang: str) -> None:
         s["lang"] = lang
 
 
+MMS_CACHE_VERSION = "mms-1b-all/3"   # bump when mms_pass's outputs change meaning
+_cache = {"dir": None}
+
+
+def use_cache(path) -> None:
+    """MMS results are a pure function of (audio, language, text): cache them so reruns cost seconds, not GPU-hours."""
+    from pathlib import Path
+    _cache["dir"] = Path(path); _cache["dir"].mkdir(parents=True, exist_ok=True)
+
+
+def _key(x: np.ndarray, lang: str, ref: str) -> str:
+    import hashlib
+    h = hashlib.sha256(np.ascontiguousarray(x, dtype=np.float32).tobytes())
+    h.update(f"|{lang}|{ref}|{MMS_CACHE_VERSION}".encode())
+    return h.hexdigest()[:32]
+
+
 def mms_pass(x: np.ndarray, lang: str, ref: str) -> dict:
+    if _cache["dir"] is not None:
+        import json
+        p = _cache["dir"] / f"{_key(x, lang, ref)}.json"
+        if p.exists():
+            return json.loads(p.read_text(encoding="utf-8"))
+        out = _mms_pass(x, lang, ref)
+        tmp = p.with_suffix(".tmp"); tmp.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8"); tmp.replace(p)
+        return out
+    return _mms_pass(x, lang, ref)
+
+
+def _mms_pass(x: np.ndarray, lang: str, ref: str) -> dict:
     s = mms()
     set_lang(lang)
     proc, m, dev = s["proc"], s["model"], s["dev"]
@@ -94,12 +123,21 @@ def mms_pass(x: np.ndarray, lang: str, ref: str) -> dict:
         loss = torch.nn.functional.ctc_loss(logp.unsqueeze(1), tgt.unsqueeze(0), torch.tensor([T]), torch.tensor([len(known)]),
                                             blank=blank, reduction="sum", zero_infinity=True)
         fit = (-float(loss) - best) / T
-        frames = ctc_align(logp, known, blank)
+        frames, path, regret = ctc_align(logp, known, blank)
         unexplained = unexplained_speech(speech, frames)
+        delim = vocab.get(tok.word_delimiter_token, -1)
+        words = [w for w in strip_punct(ref).lower().split()]
+        ws = word_scores(path, regret, known, delim)
+        # words made only of characters MMS cannot spell get no score (None): they are unverifiable, not wrong
+        word_check = [[w, sc] for w, sc in zip(words, ws)] if len(ws) == len(words) else None
     else:
         fit = float("-inf") if ref.strip() else float("nan")
+        word_check = None
+    scored = [sc for _, sc in (word_check or []) if sc is not None]
     return {"mms_text": text.strip(), "fit_prisma": round(fit, 4) if np.isfinite(fit) else None,
-            "oov_prisma": round(oov, 3), "unexplained_speech_s": round(unexplained, 2), "frames": T}
+            "oov_prisma": round(oov, 3), "unexplained_speech_s": round(unexplained, 2), "frames": T,
+            "weakest_word": round(min(scored), 3) if scored else None, "word_check": word_check,
+            "mms_conf": round(best / T, 4)}   # mean best-path log-prob per frame: how sure this language's model is
 
 
 FRAME_S = 0.02          # wav2vec2 / MMS frame rate: one output per 20 ms
@@ -136,7 +174,33 @@ def ctc_align(logp: torch.Tensor, tokens: list[int], blank: int) -> np.ndarray:
     for t in range(T):
         if path[t] % 2 == 1 and token_frames[path[t] // 2] < 0:
             token_frames[path[t] // 2] = t
-    return token_frames
+    # per-frame regret on the forced path: how much worse the transcript's character is than what MMS hears best there
+    regret = lp[np.arange(T), ext[path]] - lp.max(1)
+    return token_frames, path, regret
+
+
+def word_scores(path: np.ndarray, regret: np.ndarray, tokens: list[int], delim: int) -> list[float]:
+    """One score per word: mean regret over the frames where the alignment says that word's characters are spoken.
+
+    The whole-clip fit averages over hundreds of frames, so a single inserted or substituted word (an amount, a
+    name) vanishes in it. Scored word by word, a word the audio does not contain stands out: ~0 when heard, far
+    below when not.
+    """
+    word_of = np.full(len(tokens), -1)
+    w = 0
+    for i, t in enumerate(tokens):
+        if t == delim:
+            w += 1
+        else:
+            word_of[i] = w
+    n = w + 1
+    tot, cnt = np.zeros(n), np.zeros(n)
+    on_token = path % 2 == 1
+    widx = word_of[path[on_token] // 2]
+    keep = widx >= 0
+    np.add.at(tot, widx[keep], regret[on_token][keep])
+    np.add.at(cnt, widx[keep], 1)
+    return [round(float(a / c), 3) if c else None for a, c in zip(tot, cnt)]
 
 
 def unexplained_speech(speech: np.ndarray, token_frames: np.ndarray, reach: int = 10) -> float:
@@ -153,10 +217,42 @@ def unexplained_speech(speech: np.ndarray, token_frames: np.ndarray, reach: int 
     return float((np.minimum(left, right) > reach).sum()) * FRAME_S
 
 
+def acoustic_score(m: dict) -> float:
+    """One comparable number for a candidate transcript of a given clip: whole-clip fit, minus speech left out."""
+    if m.get("fit_prisma") is None:
+        return -99.0
+    return m["fit_prisma"] - 0.3 * (m.get("unexplained_speech_s") or 0.0)
+
+
+def best_of_two(x: np.ndarray, row: dict, fixed_text: str, fixed_model: str | None, margin: float = 0.03) -> dict:
+    """Two Gnani model versions transcribe each segment: Prisma with the language code (v2.5) and Prisma's auto mode
+    (v3.0, already run for language ID). MMS scores both against the audio; the better-supported one becomes the label.
+
+    The same comparison, aggregated, is a label-free A/B test of the two model versions on real call audio.
+    """
+    m = mms_pass(x, row["mms_lang"], fixed_text)
+    out = {"prisma_text": fixed_text, "prisma_model": fixed_model, "text_source": "fixed_code",
+           "prisma_fixed_text": fixed_text, "fit_fixed": m.get("fit_prisma"), **m}
+    auto = (row.get("prisma_auto_text") or "").strip()
+    if not auto or row.get("lid_prisma") != row.get("language"):
+        return out | {"version_winner": None}
+    if strip_punct(auto).lower().split() == strip_punct(fixed_text).lower().split():
+        return out | {"fit_auto": m.get("fit_prisma"), "versions_cer": 0.0, "version_winner": "same"}
+    from .text import cer
+    ma = mms_pass(x, row["mms_lang"], auto)
+    a, f = acoustic_score(ma), acoustic_score(m)
+    winner = "auto" if a > f + margin else "fixed_code" if f > a + margin else "tie"
+    out |= {"fit_auto": ma.get("fit_prisma"), "versions_cer": round(cer(fixed_text, auto), 3), "version_winner": winner}
+    if winner == "auto" or not fixed_text.strip():
+        out |= {**ma, "prisma_text": auto, "prisma_model": row.get("prisma_auto_model"), "text_source": "auto"}
+    return out
+
+
 def run(r: Run) -> list[dict]:
     load_env(ROOT / ".env")
     load_env(ROOT.parent / "Agnani" / ".env")          # the key already lives with Diapason; never copied into this repo
     prisma = Prisma(r.path("cache/prisma"))
+    use_cache(r.path("cache/mms"))
     rows = list(read_jsonl(r.path("02_lid.jsonl")))
     rows.sort(key=lambda x: x["mms_lang"])            # group by language: one adapter swap per language
     # resume: a crash or a stopped machine loses at most the last 100 segments, never the run
@@ -183,11 +279,11 @@ def run(r: Run) -> list[dict]:
         x, _ = sf.read(r.work / row["audio_path"], dtype="float32")
         ptxt, perr, pmodel = fut.result()
         try:
-            m = mms_pass(x, row["mms_lang"], ptxt)
+            res = best_of_two(x, row, ptxt, pmodel)
         except Exception as e:                        # one segment's model failure is recorded on it, not fatal
-            m = {"mms_text": "", "fit_prisma": None, "oov_prisma": None, "unexplained_speech_s": None,
-                 "mms_error": f"{type(e).__name__}: {str(e)[:150]}"}
-        out.append(row | {"prisma_text": ptxt, "prisma_error": perr, "prisma_model": pmodel} | m)
+            res = {"prisma_text": ptxt, "prisma_model": pmodel, "mms_text": "", "fit_prisma": None, "oov_prisma": None,
+                   "unexplained_speech_s": None, "mms_error": f"{type(e).__name__}: {str(e)[:150]}"}
+        out.append(row | {"prisma_error": perr} | res)
         if i % 100 == 0:
             write_jsonl(part, out)
         if i % 25 == 0:

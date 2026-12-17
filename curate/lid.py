@@ -3,11 +3,14 @@
 Why first: Prisma given the wrong language code does not fail. Kannada audio sent as hi-IN came back as fluent-looking
 Devanagari nonsense, with no error (measured on this sample). So a wrong language here silently poisons the label.
 
-How:
+How (three independent kinds of evidence, fused):
 1. Audio LID (VoxLingua107 ECAPA) on each segment, restricted to the languages we can transcribe.
-2. A speaker prior and a recording prior: the duration-weighted language of that speaker's and that file's longer
+2. Gnani's own language detection: Prisma's `indic-auto` mode returns `detected_language_code`. On the known-answer
+   clips it was right 92% of the time against VoxLingua's 69% (Gujarati and Punjabi are where VoxLingua fails).
+   It is treated as a noisy classifier of known reliability (`prisma_auto_acc`) and multiplied in.
+3. A speaker prior and a recording prior: the duration-weighted language of that speaker's and that file's longer
    segments. Short turns ("haan", "ok") carry little evidence of their own, so the prior weighs more for them.
-3. Stage 4 checks again from the text side (script of the transcript); disagreement goes to review.
+4. Stage 4 checks again from the text side (script of the transcript); disagreement goes to review.
 """
 
 from __future__ import annotations
@@ -94,10 +97,59 @@ def with_priors(rows: list[dict], P: np.ndarray, langs: list[str], lc: dict) -> 
     return out
 
 
-def run(r: Run) -> list[dict]:
+def prisma_auto(rows: list[dict], r: Run, prisma) -> list[dict]:
+    """Prisma in indic-auto mode, one call per segment: the language it hears, plus its transcript (a newer model)."""
+    out = []
+    for i, row in enumerate(rows):
+        x, _ = sf.read(r.work / row["audio_path"], dtype="float32")
+        try:
+            o = prisma.transcribe(x, 16000, "indic-auto")
+            out.append({"code": (o.get("detected_language_code") or "")[:2] or None,
+                        "text": (o.get("transcript") or "").strip(), "model": o.get("model")})
+        except Exception as e:                    # recorded, never fatal: audio LID and priors still decide
+            out.append({"code": None, "text": "", "model": None, "error": str(e)[:150]})
+        if i % 200 == 0:
+            print(f"prisma auto-LID {i}/{len(rows)}", flush=True)
+    return out
+
+
+def fuse(P: np.ndarray, auto: list[dict], langs: list[str], acc: float) -> np.ndarray:
+    """Naive-Bayes fusion: VoxLingua's posterior times the likelihood of Prisma's call given each true language."""
+    Q = np.ones_like(P)
+    for i, a in enumerate(auto):
+        if a["code"] in langs:
+            Q[i] = (1 - acc) / (len(langs) - 1)
+            Q[i, langs.index(a["code"])] = acc
+    F = P * Q
+    return F / F.sum(1, keepdims=True)
+
+
+def resolve(rows: list[dict], r: Run, prisma=None) -> list[dict]:
+    """The whole language decision for a list of segments; used by this stage and by the self-test alike."""
     lc = r.cfg["lid"]
+    langs = lc["languages"]
+    P = audio_lid(rows, r, langs)
+    auto = prisma_auto(rows, r, prisma) if prisma is not None and lc.get("prisma_auto", True) else \
+        [{"code": None, "text": "", "model": None}] * len(rows)
+    out = with_priors(rows, fuse(P, auto, langs, lc.get("prisma_auto_acc", 0.9)), langs, lc)
+    for o, p, a in zip(out, P, auto):
+        j = int(p.argmax())
+        o.update(lid_audio=langs[j], lid_audio_conf=round(float(p[j]), 3), lid_prisma=a["code"],
+                 prisma_auto_text=a["text"], prisma_auto_model=a["model"],
+                 lid_agree=a["code"] == langs[j] if a["code"] else None)
+        if a.get("error"):
+            o["prisma_auto_error"] = a["error"]
+    return out
+
+
+def run(r: Run) -> list[dict]:
+    from .common import ROOT
+    from .gnani import Prisma, load_env
+    load_env(ROOT / ".env"); load_env(ROOT.parent / "Agnani" / ".env")
     rows = list(read_jsonl(r.path("01_segments.jsonl")))
-    P = audio_lid(rows, r, lc["languages"])
-    out = with_priors(rows, P, lc["languages"], lc)
+    out = resolve(rows, r, Prisma(r.path("cache/prisma")))
     write_jsonl(r.path("02_lid.jsonl"), out)
+    agree = [o["lid_agree"] for o in out if o["lid_agree"] is not None]
+    print(f"lid: VoxLingua and Prisma auto-detect agree on {sum(agree)}/{len(agree)}; "
+          f"final language differs from VoxLingua on {sum(o['language'] != o['lid_audio'] for o in out)}")
     return out

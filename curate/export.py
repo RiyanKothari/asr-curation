@@ -26,7 +26,9 @@ FIELDS = [  # the metadata kept per segment (question 7), in reading order
     "lid_audio", "lid_audio_conf", "lid_top3", "speaker_id", "channel", "file_id", "start_s", "end_s", "route",
     "source_path", "source_sha256", "orig_sample_rate", "effective_bandwidth_hz", "snr_db", "rms_dbfs", "clipped_frac",
     "overlap_frac", "speaker_ambiguity", "source_flags", "prisma_text", "prisma_model", "mms_text", "fit_prisma",
-    "unexplained_speech_s", "agree_cer", "cps", "quality", "p_good", "tier", "tier_reason", "issues", "needs_review",
+    "unexplained_speech_s", "weakest_word", "word_check", "lid_prisma", "lid_agree", "prisma_auto_text",
+    "prisma_auto_model", "text_source", "prisma_fixed_text", "fit_fixed", "fit_auto", "versions_cer", "version_winner",
+    "agree_cer", "cps", "quality", "p_good", "tier", "tier_reason", "issues", "needs_review",
     "review_priority", "benchmark_match", "pipeline_version", "config_hash", "code_rev",
 ]
 
@@ -53,6 +55,18 @@ def run(r: Run) -> list[dict]:
             x.update(tier="reject", tier_reason="benchmark_sentence_held_out", needs_review=False)
         elif x["duplicate_of"] and x["tier"] == "accept":
             x.update(tier="reject", tier_reason="duplicate_audio", needs_review=False)
+    finalize(r, final, out_dir)
+    return final
+
+
+def finalize(r: Run, final: list[dict], out_dir: Path) -> None:
+    """Everything derived from the tiers: splits, weights, manifests, shards, review queue, A/B, card.
+
+    Shared by export and apply-review, so a human decision lands in exactly the same files, the same way.
+    """
+    for pat in ("train_*.jsonl", "dev_*.jsonl", "test_*.jsonl", "shards/*.tar"):
+        for old in out_dir.glob(pat):              # outputs of the previous finalize: stale files must not survive
+            old.unlink()
     usable = [x for x in final if x["tier"] == "accept"]
     splits = assign_splits(usable)
     weights = sampling_weights(usable)
@@ -61,10 +75,12 @@ def run(r: Run) -> list[dict]:
         x["sample_weight"] = weights.get(x["segment_id"])
     write_jsonl(out_dir / "manifest.jsonl", final)
     shards = write_shards([x for x in final if x["tier"] == "accept"], out_dir, out_dir / "shards")
-    print(f"export: {len(dups)} duplicates, splits {Counter(splits.values())}, {shards} shard(s)")
-    pd.DataFrame(final).assign(lid_top3=lambda d: d.lid_top3.map(json.dumps), issues=lambda d: d.issues.map(json.dumps),
-                               source_flags=lambda d: d.source_flags.map(json.dumps),
-                               benchmark_match=lambda d: d.benchmark_match.map(json.dumps)).to_parquet(out_dir / "manifest.parquet")
+    print(f"export: {sum(1 for x in final if x.get('duplicate_of'))} duplicates, splits {Counter(splits.values())}, {shards} shard(s)")
+    df = pd.DataFrame(final)
+    for c in df.columns:                           # nested values (lists, dicts) are stored as JSON text in Parquet
+        if df[c].map(lambda v: isinstance(v, (list, dict))).any():
+            df[c] = df[c].map(lambda v: None if v is None else json.dumps(v, ensure_ascii=False))
+    df.to_parquet(out_dir / "manifest.parquet")
     by = defaultdict(list)
     for x in final:
         if x["tier"] == "accept":
@@ -81,9 +97,29 @@ def run(r: Run) -> list[dict]:
             w.writerow([x["review_priority"], x["segment_id"], x["language"], x["duration_s"], x["tier_reason"],
                         ";".join(x["issues"]), x["prisma_text"], x["mms_text"], x["audio_filepath"]])
     (out_dir / "review_queue.json").write_text(json.dumps(queue, ensure_ascii=False), encoding="utf-8")
+    model_ab(final, out_dir)
     shutil.copyfile(Path(__file__).parent / "web" / "review.html", out_dir / "review.html")
     write_card(r, final, out_dir)
-    return final
+
+
+def model_ab(rows: list[dict], out_dir) -> dict:
+    """Label-free A/B of two Prisma versions: on every segment where they differ, which one does the audio support?
+
+    hard_cases.jsonl lists where they disagree most, with both texts and the acoustic verdict: an evaluation set for
+    the next model, found without a single human transcription.
+    """
+    ab = defaultdict(Counter)
+    for x in rows:
+        if x.get("version_winner"):
+            ab[x["language"]][x["version_winner"]] += 1
+            ab["_all"][x["version_winner"]] += 1
+    hard = sorted((x for x in rows if (x.get("versions_cer") or 0) >= 0.3), key=lambda x: -x["versions_cer"])
+    write_jsonl(out_dir / "hard_cases.jsonl", [
+        {k: x.get(k) for k in ("segment_id", "audio_filepath", "language", "duration_s", "prisma_fixed_text", "prisma_auto_text",
+                               "fit_fixed", "fit_auto", "versions_cer", "version_winner", "tier")} for x in hard])
+    out = {l: dict(c) for l, c in ab.items()}
+    (out_dir / "model_ab.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+    return out
 
 
 def write_card(r: Run, rows: list[dict], out_dir) -> None:

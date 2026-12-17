@@ -61,3 +61,14 @@ def test_benchmark_match_survives_small_asr_errors():
     hyp = "ಈಸ್ಟರ್ ವಾರಾಂತ್ಯದಲ್ಲಿ ಹೆಚ್ಚಿನ ಸಾಂಪ್ರದಾಯಿಕ ಚರ್ಚುಗಳು ಶನಿವಾರ ರಾತ್ರಿ ಈಸ್ಟರ್ ವಿಜಿಲ್ ಅನುಡಸವೆ"
     c, m = best_match(hyp, cands, index)
     assert m[0] == "test" and c < 0.2
+
+
+def test_splits_do_not_move_when_rows_are_added():
+    from curate.training import assign_splits
+    rows = [{"segment_id": f"f{i}_s{j}", "file_id": f"f{i}", "speaker_id": f"f{i}_spk{j % 2}", "language": "kn",
+             "text_norm": f"t{i}{j}"} for i in range(60) for j in range(4)]
+    before = assign_splits(rows)
+    more = rows[::-1] + [{"segment_id": "new", "file_id": "f999", "speaker_id": "x", "language": "kn", "text_norm": "z"}]
+    after = assign_splits(more)                       # different order, one more recording
+    assert all(after[k] == v for k, v in before.items())
+    assert {"train", "dev", "test"} >= set(before.values()) and len(set(before.values())) >= 2

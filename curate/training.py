@@ -113,10 +113,15 @@ def assign_splits(rows: list[dict], dev: float = 0.05, test: float = 0.05) -> di
         uf.union(s, "spk:" + x["speaker_id"])
         if x.get("text_norm"):
             uf.union(s, "txt:" + x["language"] + ":" + x["text_norm"])
-    out = {}
+    # name each group by its smallest recording id, not by the union-find root: the root depends on insertion order,
+    # so adding reviewed rows would otherwise move whole groups between train and test
+    name = {}
     for x in rows:
         g = uf.find(x["segment_id"])
-        h = int(hashlib.sha256(g.encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
+        name[g] = min(name.get(g, "\uffff"), "file:" + x["file_id"])
+    out = {}
+    for x in rows:
+        h = int(hashlib.sha256(name[uf.find(x["segment_id"])].encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
         out[x["segment_id"]] = "test" if h < test else "dev" if h < test + dev else "train"
     return out
 

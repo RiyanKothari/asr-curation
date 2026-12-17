@@ -103,10 +103,28 @@ def build(r: Run) -> str:
                      for k, v in c["by_kind"].items()]
         sections.append(("Planted bad transcripts: caught vs missed",
                          hbar(kind_rows, ["caught", "missed"], {"caught": "var(--ok)", "missed": "var(--bad)"}, "", lab_w=170)))
+        lsrc = st["known_answer"].get("lid_accuracy_by_source")
+        if lsrc:
+            names = {"voxlingua_alone": "VoxLingua alone", "prisma_auto_alone": "Prisma auto-detect", "fused": "fused (used)"}
+            sections.append(("Language ID on known-answer audio: accuracy by evidence source",
+                             hbar([(names[k], {"acc": 100 * v}) for k, v in lsrc.items()], ["acc"], {"acc": "var(--acc)"}, "%", lab_w=150)))
+        tct = st["known_answer"].get("true_cer_by_text")
+        if tct:
+            names = {"prisma_fixed_code_v2.5": "Prisma v2.5 (code)", "prisma_auto_v3.0": "Prisma v3.0 (auto)", "chosen_by_audio": "chosen by audio"}
+            sections.append(("Known-answer audio: true CER of each transcript (lower is better)",
+                             hbar([(names[k], {"cer": 100 * v}) for k, v in tct.items()], ["cer"], {"cer": "var(--warn)"}, "%", lab_w=150)))
         prof = st["known_answer"].get("by_profile", {})
         if prof:
             sections.append(("Known-answer audio: Prisma's true CER by phone-line condition",
                              hbar([(p, {"cer": 100 * v["true_cer"]}) for p, v in prof.items()], ["cer"], {"cer": "var(--acc)"}, "%", lab_w=110)))
+    abp = r.path("dataset/model_ab.json")
+    if abp.exists():
+        ab = json.loads(abp.read_text(encoding="utf-8"))
+        rows_ab = [(l, {"auto": c.get("auto", 0), "fixed_code": c.get("fixed_code", 0), "tie": c.get("tie", 0)})
+                   for l, c in sorted(ab.items(), key=lambda kv: -sum(kv[1].values())) if l != "_all"]
+        sections.insert(2, ("Prisma v3.0 (auto) vs v2.5 (code): which one the audio supports, per language (identical texts left out)",
+                            hbar(rows_ab, ["auto", "fixed_code", "tie"], {"auto": "var(--acc)", "fixed_code": "var(--ok)", "tie": "var(--line)"}, "")
+                            + '<p class="note">Indigo: v3.0 better · green: v2.5 better · grey: too close to call.</p>'))
     kpi_html = "".join(f'<div class="kpi"><div class="k">{esc(a)}</div><div class="v">{esc(b)}</div><div class="s">{esc(c)}</div></div>'
                        for a, b, c in kpis)
     body = "".join(f"<section><h2>{esc(t)}</h2>{svg}</section>" for t, svg in sections)
