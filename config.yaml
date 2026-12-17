@@ -26,7 +26,8 @@ lid:
   switch_conf: 0.9                # audio LID needed to move a segment off its speaker's language (English exempt)
   prior_min: 0.6                  # ...and only when the speaker's language is itself clear
   prisma_auto: true          # Gnani's own language detection (indic-auto) as a second, stronger LID signal
-  prisma_auto_acc: 0.9       # its reliability, measured 0.92 on known-answer audio (rounded down)
+  prisma_auto_acc: 0.9       # its reliability, measured 0.90-0.92 on known-answer audio
+  voxlingua_temperature: 2.25   # calibrates VoxLingua (fitted by log-loss on known-answer audio; 2.0-2.5 leave-one-language-out)
   languages: [hi, kn, gu, bn, ta, te, ml, mr, pa, en]   # VoxLingua107 has no Odia: it needs a different LID model
 
 asr:

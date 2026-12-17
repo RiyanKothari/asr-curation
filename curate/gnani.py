@@ -51,7 +51,7 @@ def read_wav_bytes(b: bytes) -> tuple[np.ndarray, int]:
     return (x.reshape(-1, ch).mean(1) if ch > 1 else x), sr
 
 
-def _post(client: httpx.Client, url: str, attempts: int = 5, **kw) -> httpx.Response:
+def _post(client: httpx.Client, url: str, attempts: int = 8, **kw) -> httpx.Response:
     i = 0
     while True:
         try:
@@ -66,7 +66,7 @@ def _post(client: httpx.Client, url: str, attempts: int = 5, **kw) -> httpx.Resp
             continue
         if resp.status_code not in RETRY_STATUS or i == attempts - 1:
             return resp
-        time.sleep(min(30, 1.0 * 2**i)); i += 1   # 1, 2, 4, 8, 16 s: rides out a gateway blip
+        time.sleep(min(30, 1.0 * 2**i)); i += 1   # 1, 2, 4, 8, 16, 30, 30 s: rides out ~2 min of gateway errors
 
 
 def _check(resp: httpx.Response) -> None:

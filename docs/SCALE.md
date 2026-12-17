@@ -47,7 +47,19 @@ the same within noise when the language is right: 1.6% vs 1.2%). This trades the
 
 ## GPU
 
-GPU_SECTION
+Measured on the laptop this was built on (GTX 1650 Max-Q, 4 GB):
+
+| stage | time for this sample | speed | per 1,000 h of speech (this GPU) |
+|---|---|---|---|
+| segment (Silero VAD + ECAPA speaker embeddings) | 834 s | 20× real time | ≈ 49 GPU-hours |
+| lid (VoxLingua107, plus Prisma auto-detect) | 85 s of GPU, the rest is Prisma | 200× real time (GPU part) | ≈ 5 GPU-hours |
+| asr, one MMS pass per segment | 1,937 s | 8.7× real time | ≈ 115 GPU-hours |
+| asr, plus a second MMS pass where the two Prisma versions differ | 5,114 s | 3.3× real time | ≈ 300 GPU-hours |
+
+This card is a poor proxy for a data-centre GPU: its fp16 runs at a quarter of its fp32 speed (measured: 0.33 vs 1.29
+TFLOPS), so MMS runs with weights stored in fp16 and each layer computed in fp32. On a data-centre GPU with native
+bf16/fp16 the same model runs in half precision with larger batches; one to two orders of magnitude faster is an
+*estimate*, not a measurement. The per-file stages scale linearly with GPUs through `--shard`.
 
 ## What a person still has to do
 

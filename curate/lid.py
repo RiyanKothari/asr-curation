@@ -113,6 +113,16 @@ def prisma_auto(rows: list[dict], r: Run, prisma) -> list[dict]:
     return out
 
 
+def temper(P: np.ndarray, T: float) -> np.ndarray:
+    """Temperature scaling. VoxLingua is overconfident on this audio (mean top probability 0.86 at 69% accuracy on the
+    known-answer clips); T is fitted by its own log-loss, not by the fused score, so its confidence means what it says."""
+    if T == 1.0:
+        return P
+    Z = np.log(P + 1e-12) / T
+    Z = np.exp(Z - Z.max(1, keepdims=True))
+    return Z / Z.sum(1, keepdims=True)
+
+
 def fuse(P: np.ndarray, auto: list[dict], langs: list[str], acc: float) -> np.ndarray:
     """Naive-Bayes fusion: VoxLingua's posterior times the likelihood of Prisma's call given each true language."""
     Q = np.ones_like(P)
@@ -128,7 +138,7 @@ def resolve(rows: list[dict], r: Run, prisma=None) -> list[dict]:
     """The whole language decision for a list of segments; used by this stage and by the self-test alike."""
     lc = r.cfg["lid"]
     langs = lc["languages"]
-    P = audio_lid(rows, r, langs)
+    P = temper(audio_lid(rows, r, langs), lc.get("voxlingua_temperature", 1.0))
     auto = prisma_auto(rows, r, prisma) if prisma is not None and lc.get("prisma_auto", True) else \
         [{"code": None, "text": "", "model": None}] * len(rows)
     out = with_priors(rows, fuse(P, auto, langs, lc.get("prisma_auto_acc", 0.9)), langs, lc)

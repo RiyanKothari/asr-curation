@@ -78,23 +78,35 @@ def corrupt(kind: str, row: dict, pool: list[str], rng: random.Random, prisma: P
         return rng.choice([p for p in pool if p != row["prisma_text"]] or [None])
     if kind == "wrong_language":
         x, _ = sf.read(row["_abs"], dtype="float32")
-        return (prisma.transcribe(x, 16000, WRONG[row["language"]]).get("transcript") or "").strip() or None
+        try:
+            return (prisma.transcribe(x, 16000, WRONG[row["language"]]).get("transcript") or "").strip() or None
+        except Exception:                         # API failure: this canary is not planted (counted as not planted)
+            return None
     return None
 
 
-def canaries(r: Run, rows: list[dict], prisma: Prisma, rng: random.Random) -> list[dict]:
-    good = [x for x in rows if x["tier"] == "accept"]
-    by_lang = defaultdict(list)
-    for x in good:
-        by_lang[x["language"]].append(x["prisma_text"])
-    n = max(len(KINDS) * 6, int(len(rows) * r.cfg["selftest"]["canary_rate"]))
-    picks = rng.sample(good, min(n, len(good))) if good else []
+def canaries(r: Run, rows: list[dict], prisma: Prisma, rng: random.Random, frozen: list | None = None) -> list[dict]:
+    """Plant bad transcripts on real audio. With `frozen` (from an earlier run) the exact same bad texts are replayed
+    on the same segments, so two versions of the pipeline are graded on the same exam."""
+    byid = {x["segment_id"]: x for x in rows}
+    if frozen:
+        plan = [(byid[c["segment_id"]] | {"prisma_text": c["original"]}, c["kind"], c["planted"])
+                for c in frozen if c["segment_id"] in byid]
+    else:
+        good = [x for x in rows if x["tier"] == "accept"]
+        by_lang = defaultdict(list)
+        for x in good:
+            by_lang[x["language"]].append(x["prisma_text"])
+        n = max(len(KINDS) * 6, int(len(rows) * r.cfg["selftest"]["canary_rate"]))
+        picks = rng.sample(good, min(n, len(good))) if good else []
+        plan = []
+        for i, row in enumerate(picks):
+            kind = KINDS[i % len(KINDS)]
+            pool = [t for t in by_lang[row["language"]] if t != row["prisma_text"]]
+            plan.append((row, kind, corrupt(kind, row | {"_abs": str(r.work / row["audio_path"])}, pool, rng, prisma)))
     out = []
-    for i, row in enumerate(picks):
-        kind = KINDS[i % len(KINDS)]
+    for row, kind, bad in plan:
         row = row | {"_abs": str(r.work / row["audio_path"])}
-        pool = [t for t in by_lang[row["language"]] if t != row["prisma_text"]]
-        bad = corrupt(kind, row, pool, rng, prisma)
         if not bad or bad == row["prisma_text"]:
             continue
         x, _ = sf.read(row["_abs"], dtype="float32")
@@ -108,26 +120,33 @@ def canaries(r: Run, rows: list[dict], prisma: Prisma, rng: random.Random) -> li
     return out
 
 
-def known_answer(r: Run, rows: list[dict], prisma: Prisma, rng: random.Random, per_lang: int = 5) -> list[dict]:
-    timbre = Timbre(r.path("cache/timbre"))
+def pick_known_texts(rows: list[dict], rng: random.Random, per_lang: int = 5) -> list[list[str]]:
     texts = defaultdict(list)
     for x in rows:
         if x["tier"] == "accept" and 5 <= len(x["prisma_text"].split()) <= 18:
             texts[x["language"]].append(x["prisma_text"])
+    return [[lang, t] for lang, ts in sorted(texts.items()) for t in rng.sample(ts, min(per_lang, len(ts)))]
+
+
+def known_answer(r: Run, rows: list[dict], prisma: Prisma, rng: random.Random, chosen: list | None = None) -> list[dict]:
+    timbre = Timbre(r.path("cache/timbre"))
     profiles = ["clean", "landline", "fan_room", "street", "market"]
     items = []
-    for lang, ts in sorted(texts.items()):
-        for t in rng.sample(ts, min(per_lang, len(ts))):
-            try:
-                clean, sr = timbre.synthesize(t, lidmod.PRISMA[lang])
-            except Exception as e:
-                print(f"timbre {lang}: {str(e)[:100]}")
-                break
-            for k, prof in enumerate(profiles):
-                seed = int(hashlib.sha256(f"{t}|{prof}".encode()).hexdigest()[:8], 16)   # stable across runs, unlike hash()
-                y, ysr, _ = apply_channel(clean, sr, PRESETS[prof], seed=seed)
-                y = resample(y, ysr, 16000)
-                items.append({"truth": t, "true_lang": lang, "profile": prof, "audio": y})
+    failed = set()
+    for lang, t in (chosen if chosen is not None else pick_known_texts(rows, rng)):
+        if lang in failed:
+            continue
+        try:
+            clean, sr = timbre.synthesize(t, lidmod.PRISMA[lang])
+        except Exception as e:
+            print(f"timbre {lang}: {str(e)[:100]}")
+            failed.add(lang)
+            continue
+        for k, prof in enumerate(profiles):
+            seed = int(hashlib.sha256(f"{t}|{prof}".encode()).hexdigest()[:8], 16)   # stable across runs, unlike hash()
+            y, ysr, _ = apply_channel(clean, sr, PRESETS[prof], seed=seed)
+            y = resample(y, ysr, 16000)
+            items.append({"truth": t, "true_lang": lang, "profile": prof, "audio": y})
     if not items:
         return []
     kdir = r.path("known_answer"); kdir.mkdir(exist_ok=True)
@@ -143,7 +162,11 @@ def known_answer(r: Run, rows: list[dict], prisma: Prisma, rng: random.Random, p
     out = []
     for it, s in zip(items, seg_rows):
         x = it["audio"]
-        o = prisma.transcribe(x, 16000, s["prisma_lang"])
+        try:
+            o = prisma.transcribe(x, 16000, s["prisma_lang"])
+        except Exception as e:                    # one API failure costs one test item, never the whole self-test
+            print(f"known-answer {s['segment_id']}: skipped, Prisma failed ({str(e)[:80]})")
+            continue
         fixed = (o.get("transcript") or "").strip()
         res = best_of_two(x, s, fixed, o.get("model"))           # exactly what the real data gets
         ptxt = res["prisma_text"]
@@ -197,8 +220,16 @@ def run(r: Run) -> list[dict]:
     rows = list(read_jsonl(r.path("04_scored.jsonl")))
     bp = r.path("04_agree_base.json")
     BASE.clear(); BASE.update(json.loads(bp.read_text()) if bp.exists() else {})   # same baselines as the real data
-    can = canaries(r, rows, prisma, rng)
-    ka = known_answer(r, rows, prisma, rng)
+    # the exam is frozen at first use (selftest_frozen.json): later runs replay the same planted texts and the same
+    # known-answer sentences, so results compare across pipeline versions. Delete the file to draw a new exam.
+    fp = r.path("selftest_frozen.json")
+    frozen = json.loads(fp.read_text(encoding="utf-8")) if fp.exists() else {}
+    chosen = frozen.get("known_answer") or pick_known_texts(rows, rng)
+    can = canaries(r, rows, prisma, rng, frozen.get("canaries"))
+    ka = known_answer(r, rows, prisma, rng, chosen)
+    if not frozen:
+        fp.write_text(json.dumps({"canaries": [{k: c[k] for k in ("segment_id", "kind", "original", "planted")} for c in can],
+                                  "known_answer": chosen}, ensure_ascii=False, indent=0), encoding="utf-8")
     # real speech with a human reference (FLEURS matches): the most trustworthy labels we have
     real = [{"signals": x["signals"], "label_good": int(x["benchmark_match"]["prisma_cer_vs_reference"] <= 0.10)}
             for x in rows if x.get("benchmark_match")]

@@ -72,3 +72,12 @@ def test_splits_do_not_move_when_rows_are_added():
     after = assign_splits(more)                       # different order, one more recording
     assert all(after[k] == v for k, v in before.items())
     assert {"train", "dev", "test"} >= set(before.values()) and len(set(before.values())) >= 2
+
+
+def test_temperature_softens_without_reordering():
+    import numpy as np
+    from curate.lid import temper
+    P = np.array([[0.9, 0.08, 0.02]])
+    Q = temper(P, 2.25)
+    assert np.isclose(Q.sum(), 1) and Q.argmax() == 0 and Q[0, 0] < 0.9
+    assert np.allclose(temper(P, 1.0), P)
