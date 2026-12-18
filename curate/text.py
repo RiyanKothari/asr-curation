@@ -140,6 +140,21 @@ def numbers(text: str, lang: str | None = None) -> list[str]:
     return [m.replace(",", "") for m in DIGITS.findall(text.translate(INDIC_DIGITS))] + number_words(text, lang)
 
 
+_ZW = dict.fromkeys(map(ord, "\u200c\u200d \t"), None)
+
+
+def _canon(t: str) -> str:
+    """Spelling-insensitive form: NFC, chandrabindu as anusvara, no spaces or zero-width joiners."""
+    return unicodedata.normalize("NFC", t).replace("\u0901", "\u0902").replace("\u0981", "\u0982").translate(_ZW).lower()
+
+
+def _amount_words(t: str, lang: str) -> list[str]:
+    """Number words that state an amount. "One" alone is left out: ಒಂದು, एक, এক also mean "a" (ಒಂದು ದಿನ = "one day"
+    or "a day"), so two transcripts differing on it are mostly differing on an article, not a quantity."""
+    one = NUMBER_UNITS.get(lang, [None, None])[1]
+    return sorted(_canon(w) for w in number_words(t, lang) if w != one)
+
+
 def contrast_numbers(check_a: list | None, check_b: list | None, lang: str | None, margin: float = 3.0) -> list[dict]:
     """Where two transcripts of the same audio differ on a number word, which one does the audio support?
 
@@ -157,8 +172,12 @@ def contrast_numbers(check_a: list | None, check_b: list | None, lang: str | Non
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(a=wa, b=wb, autojunk=False).get_opcodes():
         if op != "replace":
             continue
-        if not (number_words(" ".join(wa[i1:i2]), lang) or number_words(" ".join(wb[j1:j2]), lang)):
-            continue
+        ta_, tb_ = " ".join(wa[i1:i2]), " ".join(wb[j1:j2])
+        if _canon(ta_) == _canon(tb_):
+            continue                       # same words, other spelling or spacing: पांच/पाँच, ಮೂರುನೂರ/ಮೂರು ನೂರ
+        na, nb = _amount_words(ta_, lang), _amount_words(tb_, lang)
+        if not (na or nb) or na == nb:
+            continue                       # no number at stake, or the same numbers either way
         sa = [s for _, s in check_a[i1:i2]]; sb = [s for _, s in check_b[j1:j2]]
         if any(v is None for v in sa + sb):
             continue

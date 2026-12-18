@@ -102,8 +102,12 @@ class Top(torch.nn.Module):
         return self.head(self.norm(h))
 
     def trainable(self, mode: str):
+        """adapters: MMS's per-layer adapters + the output layer (~0.5 M parameters, the light, standard MMS recipe).
+        top4: additionally every weight of the top 4 layers (~80 M): enough capacity for label quality to matter."""
+        k = len(self.layers)
         for n, p in self.named_parameters():
-            p.requires_grad = mode == "layers" or "adapter_layer" in n or n.startswith("head.")
+            whole = mode == "layers" or (mode == "top4" and n.startswith("layers.") and int(n.split(".")[1]) >= k - 4)
+            p.requires_grad = whole or "adapter_layer" in n or n.startswith("head.")
         return [p for p in self.parameters() if p.requires_grad]
 
 
@@ -175,7 +179,8 @@ def gold_items(r: Run, lang: str) -> list[dict]:
 
 
 def run_lang(r: Run, lang: str, k: int = 8, mode: str = "adapters", epochs: float = 4.0, lr: float = 1e-3,
-             seed: int = 0, conditions=("curated", "random", "all"), holdout_min: float = 4.0) -> dict:
+             seed: int = 0, conditions=("curated", "random", "all"), holdout_min: float = 4.0,
+             noise: float = 0.0) -> dict:
     ds = r.path("dataset")
     rows = [x for x in read_jsonl(ds / "manifest.jsonl") if x["language"] == lang]
     gold = gold_items(r, lang)
@@ -208,6 +213,15 @@ def run_lang(r: Run, lang: str, k: int = 8, mode: str = "adapters", epochs: floa
         rand.append(x); acc += x["dur"]
     sets = {"curated": curated, "random": rand, "all": pool}
     out_dir = r.path("train") / lang; cache = out_dir / f"feats_k{k}"; cache.mkdir(parents=True, exist_ok=True)
+    tag = "" if mode == "adapters" else f"_{mode}"
+    if noise:
+        # the filter's real job: labels that are actually bad. Corrupt a share of the training labels with the
+        # self-test's error kinds, let the pipeline score each corrupted label on its audio, and train three ways
+        noisy, planted = plant_noise(r, lang, pool, noise, seed)
+        sets = {"noisy_all": noisy, "noisy_no_reject": [x for x in noisy if x["tier"] != "reject"],
+                "noisy_accept": [x for x in noisy if x["tier"] == "accept"]}
+        conditions = tuple(sets)
+        tag += f"_noise{int(noise * 100)}"
     print(f"[train {lang}] pool {len(pool)} ({sum(x['dur'] for x in pool) / 60:.1f} min), curated {len(curated)} "
           f"({target / 60:.1f} min), random {len(rand)}, held-out {len(heldout)}, gold {len(gold)}", flush=True)
     extract(pool + heldout + gold, lang, k, cache)
@@ -217,7 +231,7 @@ def run_lang(r: Run, lang: str, k: int = 8, mode: str = "adapters", epochs: floa
     s["model"].to("cpu"); torch.cuda.empty_cache()             # the full model is no longer needed on the card
     steps = max(50, int(epochs * len(curated) / 8))
     evals = {"heldout": heldout, "gold": gold}
-    res = {"lang": lang, "heldout_file": held_file, "k": k, "mode": mode, "epochs_of_curated": epochs, "steps": steps, "lr": lr, "seed": seed,
+    res = {"lang": lang, "noise": noise, "heldout_file": held_file, "k": k, "mode": mode, "epochs_of_curated": epochs, "steps": steps, "lr": lr, "seed": seed,
            "sizes": {c: {"segments": len(v), "minutes": round(sum(x["dur"] for x in v) / 60, 1)} for c, v in sets.items()},
            "eval_sizes": {e: len(v) for e, v in evals.items()}, "cer": {}, "per_item": {}}
 
@@ -244,20 +258,70 @@ def run_lang(r: Run, lang: str, k: int = 8, mode: str = "adapters", epochs: floa
             best = top
         del top; torch.cuda.empty_cache()
 
+    if noise:
+        res["planted"] = planted
+        ctag = "" if mode == "adapters" else f"_{mode}"
+        clean = out_dir / f"per_item{ctag}.json"                   # the clean run's "all": same items, steps, seed, mode
+        if clean.exists():
+            res["per_item"]["clean_all"] = json.loads(clean.read_text())["all"]
+            res["cer"]["clean_all"] = json.loads((out_dir / f"results{ctag}.json").read_text())["cer"]["all"]
+        pairs = (("noisy_accept", "noisy_all"), ("noisy_no_reject", "noisy_all"), ("noisy_all", "clean_all"),
+                 ("noisy_no_reject", "clean_all"))
+    else:
+        pairs = (("curated", "base"), ("curated", "random"), ("curated", "all"), ("all", "base"))
     res["compare"] = {}
     for e, items in evals.items():
         if not items:
             continue
         w = [max(1, len(x["text"])) for x in items]
-        for a, b in (("curated", "base"), ("curated", "random"), ("curated", "all")):
-            if a in res["per_item"] and b in res["per_item"]:
+        for a, b in pairs:
+            if a in res["per_item"] and b in res["per_item"] and e in res["per_item"][a] and e in res["per_item"][b]:
                 res["compare"][f"{e}:{a}-{b}"] = bootstrap_diff(res["per_item"][a][e], res["per_item"][b][e], w)
-    if best is not None:
+    if best is not None and mode == "adapters":
         save_adapter(s["model"], best, lang, k, out_dir)
-    (out_dir / "results.json").write_text(json.dumps({k2: v for k2, v in res.items() if k2 != "per_item"}, indent=2))
-    (out_dir / "per_item.json").write_text(json.dumps(res["per_item"]))
+    elif best is not None:
+        torch.save({n: p.detach().cpu() for n, p in best.state_dict().items()}, out_dir / f"top{k}{tag}.{lang}.pt")
+    (out_dir / f"results{tag}.json").write_text(json.dumps({k2: v for k2, v in res.items() if k2 != "per_item"}, indent=2))
+    (out_dir / f"per_item{tag}.json").write_text(json.dumps(res["per_item"]))
     s["model"].to(dev)
     return res
+
+
+NOISE_KINDS = ["truncate", "drop_middle", "swap_words", "hallucinated_tail", "repetition_loop", "change_number",
+               "misaligned_label"]          # the self-test's kinds, minus wrong_language (it needs an API call)
+
+
+def plant_noise(r: Run, lang: str, pool: list[dict], rate: float, seed: int) -> tuple[list[dict], dict]:
+    """Corrupt `rate` of the pool's labels; score every corrupted label on its own audio, exactly as the pipeline would."""
+    from .asr import mms_pass, use_cache
+    from .score import score_row
+    from .selftest import corrupt
+    use_cache(r.path("cache/mms"))
+    scored = {x["segment_id"]: x for x in read_jsonl(r.path("04_scored.jsonl")) if x["language"] == lang}
+    base = json.loads(r.path("04_agree_base.json").read_text()) if r.path("04_agree_base.json").exists() else {}
+    rng = random.Random(seed + 1)
+    texts = [x["text"] for x in pool]
+    picks = set(x["id"] for x in rng.sample(pool, int(rate * len(pool))))
+    out, stats, i = [], {"corrupted": 0, "caught_reject": 0, "caught_review": 0, "kinds": {}}, 0
+    for x in pool:
+        if x["id"] not in picks:
+            out.append(x); continue
+        row = scored[x["id"]]
+        kind = NOISE_KINDS[i % len(NOISE_KINDS)]; i += 1
+        bad = corrupt(kind, row, [t for t in texts if t != row["prisma_text"]], rng, None)
+        if not bad or bad == row["prisma_text"]:
+            out.append(x); continue
+        a, _ = sf.read(r.work / row["audio_path"], dtype="float32")
+        keep = {k: v for k, v in row.items() if k not in ("signals", "issues", "issue_severity", "quality", "tier",
+                                                          "tier_reason", "review_priority", "word_check_fixed", "word_check_auto")}
+        sc = score_row(keep | {"prisma_text": bad} | mms_pass(a, row["mms_lang"], bad), r.cfg, base)
+        out.append(x | {"text": bad, "tier": sc["tier"], "planted": kind})
+        stats["corrupted"] += 1
+        stats["caught_reject"] += sc["tier"] == "reject"; stats["caught_review"] += sc["tier"] == "review"
+        k = stats["kinds"].setdefault(kind, {"n": 0, "accepted": 0}); k["n"] += 1; k["accepted"] += sc["tier"] == "accept"
+    print(f"  planted {stats['corrupted']} bad labels: {stats['caught_reject']} rejected, {stats['caught_review']} "
+          f"to review, {stats['corrupted'] - stats['caught_reject'] - stats['caught_review']} accepted", flush=True)
+    return out, stats
 
 
 def save_adapter(m, top: Top, lang: str, k: int, out_dir: Path) -> Path:

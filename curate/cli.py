@@ -136,13 +136,14 @@ def ingest(paths: list[str] = typer.Argument(..., help="audio/video files, folde
 @app.command()
 def train(lang: list[str] = typer.Option(None, help="languages (default: every language with 150+ accepted segments)"),
           config: str = "config.yaml", k: int = typer.Option(8, help="top layers to run during training"),
-          mode: str = typer.Option("adapters", help="adapters: adapters + output layer; layers: the whole top K"),
+          mode: str = typer.Option("adapters", help="adapters: adapters + output layer; top4: also the whole top 4 layers; layers: the whole top K"),
           epochs: float = 4.0, lr: float = 1e-3, seed: int = 0,
-          conditions: str = typer.Option("curated,random,all", help="which training selections to compare")):
+          conditions: str = typer.Option("curated,random,all", help="which training selections to compare"),
+          noise: float = typer.Option(0.0, help="corrupt this share of training labels and compare filtered vs not")):
     """Train MMS on the curated data and on uncurated selections of it; compare them on held-out and gold audio."""
     from . import train as t
     res = t.run(Run(config), langs=lang or None, k=k, mode=mode, epochs=epochs, lr=lr, seed=seed,
-                conditions=tuple(conditions.split(",")))
+                conditions=tuple(conditions.split(",")), noise=noise)
     for x in res:
         typer.echo(f"{x['lang']}: " + json.dumps(x["cer"]))
 

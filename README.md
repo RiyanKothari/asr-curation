@@ -12,6 +12,11 @@ key. The results are produced by the run itself (`runs/<name>/REPORT.md`).
 
 **Start here: [SUBMISSION.md](SUBMISSION.md)**: the seven questions, the deliverables and the headline numbers on one page.
 
+**New in v2: [docs/V2.md](docs/V2.md).** `curate ingest` takes any outside audio or video with whatever transcripts
+come with it, and checks those transcripts against the audio instead of trusting them. On two known-answer uploads,
+all 26 wrong transcripts were flagged and all 10 correct ones verified. `curate serve` does the same from a local
+upload page. `curate train` trains MMS on curated and uncurated selections, to measure whether the curation helped.
+
 ---
 
 ```mermaid
@@ -43,9 +48,12 @@ flowchart LR
 | 1 | `segment` | **Q1** | **Stereo calls**: each channel is one party, so speaker separation is exact and free; crosstalk is measured from the other channel. **Mono conversations**: Silero voice activity, then ECAPA speaker embeddings clustered over 1.5 s windows. **Short clips**: silence trimmed. Cuts land at pauses, 1–20 s, never across a speaker change. |
 | 2 | `lid` | **Q2** | Three kinds of evidence multiplied together: VoxLingua107 audio LID; **Gnani's own detector** (Prisma's `indic-auto` mode returns the language it heard), weighted by its measured reliability; and a speaker and recording prior. Short turns lean on the prior. A segment leaves its speaker's language only on confident evidence, or for English: calls switch between a regional language and English, rarely between two regional languages. |
 | 3 | `asr` | **Q3** | **Two Gnani model versions** (Prisma with the language code, v2.5; Prisma auto mode, v3.0) and **one independent model** (Meta MMS-1b-all, different training data). MMS scores each Prisma text against the audio and the better-supported one becomes the label. Aggregated, that is a label-free A/B test of the two Prisma versions. |
+| 3b | `labels` | (v2) | Transcripts that came with the audio are force-aligned and scored like Prisma's: verified ones become the label and a reference for Prisma; flagged ones go to review with a reason. |
 | 4–6 | `score` | **Q4, Q5, Q6** | Signals become named issues, issues become tiers under a fixed precedence. A calibrated model turns the signals into P(usable). |
 | — | `bench` | (training hygiene) | Matches every transcript against FLEURS dev/test sentences. Matches are kept out of training, and their human references become a real-speech answer key. |
 | — | `selftest` | **evidence** | Planted bad transcripts, known-answer audio through simulated phone lines, calibration. |
+| — | `ingest` / `serve` | (v2) | Any outside audio or video (and its transcripts) joins the dataset: copies skipped, new files run like a shard, global stages rerun. |
+| — | `train` | (v2) | Fine-tunes MMS on curated vs uncurated selections and compares them on a held-out conversation and gold audio. |
 | 7 | `export` | **Q7** | Audio and manifests. Leak-free train/dev/test splits, duplicates removed, sampling weights, NeMo-style manifests, Parquet, WebDataset shards, a review queue and a review tool. |
 
 ### Q4–Q5: how a transcript is judged without a reference
@@ -135,6 +143,10 @@ python -m curate.cli merge --shards 8                        # once all 8 finish
 python -m curate.cli run --from score                        # global stages once: baselines, self-test, splits, export
 python -m http.server -d runs/sample/dataset                 # then open /review.html to review
 python -m curate.cli apply-review decisions.json             # fold human decisions back in
+python -m curate.cli ingest new_calls/ vendor_labels.csv     # add outside audio (any format, video too) + transcripts
+python -m curate.cli serve                                   # the same from a page at http://127.0.0.1:8793
+python -m curate.cli train --lang kn                         # train MMS on curated vs random vs all; compare
+python -m curate.cli train --lang kn --noise 0.3             # the same with 30% of labels corrupted
 pytest -q
 ```
 
@@ -146,12 +158,14 @@ measured throughput and the real bottleneck (Prisma's one request per key): [doc
 
 - **Mono overlap.** On mono audio we measure *speaker ambiguity*, not true overlapped speech. pyannote's overlap
   detector (gated model) is the upgrade.
-- **Odia and Urdu.** Prisma does not transcribe either, and VoxLingua107 has no Odia. Assamese is supported by Prisma
-  and MMS but not yet in the language list (a config line plus a number lexicon).
+- **Odia and Urdu.** Prisma does not transcribe either, and VoxLingua107 has no Odia. Assamese has its code maps and
+  number words (v2) but is not in the default language list: adding it raises confusion with Bengali.
 - **Real conversational ground truth.** The answer keys are planted errors, synthetic speech through simulated phone
-  lines, and a handful of FLEURS read sentences. None is spontaneous call speech. A human audit of a few hundred
-  accepted segments (about 385 for ±5% at 95% confidence) is the measurement this design is missing, and the review
-  tool plus `apply-review` already turn that audit into calibration labels.
-- **Inflected spoken numbers** ("ಮೂರನೇ", "তিনটে") are not in the lexicons; only exact number words are checked.
+  lines, and a handful of FLEURS read sentences. None is spontaneous call speech. v2 makes the fix routine rather than
+  a project: any labelled calls given to `curate ingest` are verified against the audio and become references for
+  Prisma's error and the accept precision (report section 6). A human audit through the review tool
+  (about 385 segments for ±5%) works too.
+- **Inflected spoken numbers**: common ordinals, counted forms and colloquial forms are covered (v2); forms outside
+  the lists are not.
 - **Calibration data.** The calibrated probability is learned from planted errors, synthetic speech and benchmark
   matches. Real reviewer decisions (`apply-review`) are the data that should replace it over time.

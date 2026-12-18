@@ -50,6 +50,22 @@ TEXTS = {
            "நான் என் முகவரியை மாற்ற வேண்டும்",
            "என் கணக்கில் இருந்து மூன்று ஆயிரம் ரூபாய் எடுக்கப்பட்டது"],
 }
+# a second, independent set (--set b): new sentences, used once, after the rules were final
+TEXTS_B = {
+    "hi": ["कल शाम से मेरा इंटरनेट काम नहीं कर रहा है",
+           "मुझे अपनी पॉलिसी की जानकारी चाहिए",
+           "मैंने आठ हज़ार रुपये का भुगतान किया था"],
+    "kn": ["ನನ್ನ ಮೊಬೈಲ್ ರೀಚಾರ್ಜ್ ಆಗಿಲ್ಲ ದಯವಿಟ್ಟು ಸಹಾಯ ಮಾಡಿ",
+           "ನಾಳೆ ಬೆಳಿಗ್ಗೆ ಕರೆ ಮಾಡಿ",
+           "ನಾನು ನಾಲ್ಕು ಸಾವಿರ ರೂಪಾಯಿ ಪಾವತಿಸಿದ್ದೇನೆ"],
+    "bn": ["গতকাল থেকে আমার ইন্টারনেট চলছে না",
+           "আমাকে কাল সকালে ফোন করবেন",
+           "আমি পাঁচ হাজার টাকা জমা দিয়েছি"],
+    "ta": ["நேற்று முதல் என் இணையம் வேலை செய்யவில்லை",
+           "நாளை காலை என்னை அழையுங்கள்",
+           "நான் ஆறு ஆயிரம் ரூபாய் செலுத்தினேன்"],
+}
+NUMBER_SWAP_B = {"hi": ("आठ", "चार"), "kn": ("ನಾಲ್ಕು", "ಆರು"), "bn": ("পাঁচ", "তিন"), "ta": ("ஆறு", "இரண்டு")}
 NUMBER_SWAP = {"hi": ("तीन", "पांच"), "kn": ("ಐದು", "ಎರಡು"), "bn": ("দুই", "চার"), "ta": ("மூன்று", "ஏழு")}
 PRISMA = {"hi": "hi-IN", "kn": "kn-IN", "bn": "bn-IN", "ta": "ta-IN"}
 
@@ -89,7 +105,10 @@ def srt(cues) -> str:
     return "\n".join(f"{i}\n{t(a)} --> {t(b)}\n{x}\n" for i, (a, b, x) in enumerate(cues, 1))
 
 
-def main(out: str, corpus_file: str | None = None) -> None:
+def main(out: str, corpus_file: str | None = None, variant: str = "a") -> None:
+    global TEXTS, NUMBER_SWAP
+    if variant == "b":
+        TEXTS, NUMBER_SWAP = TEXTS_B, NUMBER_SWAP_B
     out = Path(out); out.mkdir(parents=True, exist_ok=True)
     load_env(ROOT / ".env"); load_env(ROOT.parent / "Agnani" / ".env")
     tts = Timbre(ROOT / "runs" / "sample" / "cache" / "timbre")
@@ -104,7 +123,8 @@ def main(out: str, corpus_file: str | None = None) -> None:
 
     for lang, (s1, s2, s3) in TEXTS.items():
         # 1. correct transcript, mp3 + .txt
-        y = speak(lang, s1, "landline", 1)
+        off = 10 if variant == "b" else 0
+        y = speak(lang, s1, "landline", 1 + off)
         write_coded(out / f"{lang}_order.mp3", y, 16000, "libmp3lame")
         (out / f"{lang}_order.txt").write_text(s1, encoding="utf-8")
         truth.append({"file": f"{lang}_order.mp3", "lang": lang, "case": "correct", "spoken": s1, "supplied": s1})
@@ -162,7 +182,9 @@ def main(out: str, corpus_file: str | None = None) -> None:
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    cf = None
+    cf, var = None, "a"
     if "--corpus-file" in args:
         i = args.index("--corpus-file"); cf = args[i + 1]; del args[i: i + 2]
-    main(args[0], cf)
+    if "--set" in args:
+        i = args.index("--set"); var = args[i + 1]; del args[i: i + 2]
+    main(args[0], cf, var)

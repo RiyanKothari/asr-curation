@@ -181,7 +181,7 @@ def build(r: Run) -> str:
             if sup.get("prisma_cer_vs_verified") is not None:
                 add(f"- Prisma's CER against the verified transcripts: **{sup['prisma_cer_vs_verified']}**. Of the segments the "
                     f"machine alone would have accepted ({sup['machine_accepted']}), {sup['machine_precision']} had CER ≤ 10% "
-                    f"(CER {sup['machine_cer_of_accepted']}): precision measured on labelled speech, not planted errors.")
+                    f"(CER {sup['machine_cer_of_accepted']}): precision measured against the supplied references.")
         add("")
 
     tr = sorted(r.path("train").glob("*/results.json")) if r.path("train").exists() else []
