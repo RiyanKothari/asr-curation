@@ -41,6 +41,11 @@ score:
   cps_range:                      # characters per second that real speech in a script can produce
     default: [3, 30]
 
+redact:                           # personal numbers (account, card, ID, OTP, phone) out of text AND audio
+  enabled: true
+  min_digits: 4                   # a run of this many spoken digits in a row is treated as an identifier
+  mode: silence                   # or tone: a 1 kHz beep where the number was
+
 selftest:
   canary_rate: 0.08               # share of segments given a planted, known-bad transcript
   seed: 7

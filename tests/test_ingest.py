@@ -144,3 +144,26 @@ def test_supplied_label_overrides_machine_tier():
     assert (r["tier"], r["tier_reason"]) == ("review", "supplied_transcript_suspect")
     r = score_row(_row(overlap_frac=0.8) | {"supplied_text": "x", "supplied_text_ok": True}, CFG)
     assert r["tier"] == "reject"                                          # a good label does not fix overlapped audio
+
+
+class _FakePrisma:
+    def __init__(self, text):
+        self.text = text
+
+    def transcribe(self, a, sr, code):
+        return {"transcript": self.text, "model": "prisma-test"}
+
+
+def test_second_reading_in_supplied_language(monkeypatch):
+    import curate.labels as lab
+    seg = {"language": "ml", "fit_prisma": -1.2, "unexplained_speech_s": 0.0, "prisma_text": "x"}
+    monkeypatch.setattr(lab, "mms_pass", lambda a, lang, text: {"fit_prisma": -0.2, "unexplained_speech_s": 0.0,
+                                                                "mms_text": "y", "word_check": []})
+    alt = lab.second_opinion(seg, "ta", None, _FakePrisma("நாளை"))
+    assert alt["language"] == "ta" and alt["mms_lang"] == "tam" and alt["language_check"]["switched"]
+    assert alt["prisma_text"] == "நாளை" and alt["lid_before_supplied"] == "ml"
+    monkeypatch.setattr(lab, "mms_pass", lambda a, lang, text: {"fit_prisma": -1.1, "unexplained_speech_s": 0.0})
+    kept = lab.second_opinion(seg, "ta", None, _FakePrisma("நாளை"))
+    assert kept == {"language_check": {"supplied": "ta", "score_detected": -1.2, "score_supplied": -1.1, "switched": False,
+                                       "text_supplied_language": "நாளை"}}
+    assert lab.second_opinion(seg, "xx", None, _FakePrisma("a")) is None          # a language Prisma does not have

@@ -32,7 +32,8 @@ FIELDS = [  # the metadata kept per segment (question 7), in reading order
     "review_priority", "benchmark_match", "pipeline_version", "config_hash", "code_rev",
     # outside transcripts (curate ingest): what was supplied, whether the audio supports it, and what it says of Prisma
     "label_source", "tier_machine", "supplied_text", "supplied_text_ok", "supplied_issues", "supplied_fit",
-    "prisma_cer_vs_supplied", "supplied_language", "supplied_source", "ingest_batch",
+    "prisma_cer_vs_supplied", "supplied_language", "supplied_source", "ingest_batch", "language_check", "lid_before_supplied",
+    "pii_runs", "pii_spans_s", "pii_audio_redacted",
 ]
 
 
@@ -44,8 +45,8 @@ def run(r: Run) -> list[dict]:
         lang = x["language"]
         dst = out_dir / "audio" / lang / f"{x['segment_id']}.wav"
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(r.work / x["audio_path"], dst)
-        label = x["supplied_text"] if x.get("supplied_text_ok") else x["prisma_text"]
+        shutil.copyfile(r.work / (x.get("audio_redacted_path") or x["audio_path"]), dst)   # personal numbers cut out
+        label = x["supplied_text"] if x.get("supplied_text_ok") else x["prisma_text"]   # already masked by redact
         row = x | {"audio_filepath": str(dst.relative_to(out_dir)).replace("\\", "/"), "text": label,
                    "label_source": "supplied" if x.get("supplied_text_ok") else "prisma",
                    "agree_cer": x["signals"]["agree_cer"], "cps": x["signals"]["cps"], "needs_review": x["tier"] == "review"}

@@ -10,6 +10,12 @@ the same audio (fit, speech the text leaves out, script), so each segment ends w
 
 So the same stage that labels new audio also audits a purchased or legacy corpus, segment by segment.
 
+When a transcript's stated language is not the one detected, the detectors may be wrong: a 2-second Tamil turn can sound
+Malayalam to both. Prisma is then asked again in the stated language, MMS scores that reading with the stated
+language's adapter, and the audio decides. The segment switches language only if the stated language's reading clearly
+explains the audio better (`language_from_supplied`). Otherwise the detected language stands and the mismatch is
+flagged for review.
+
 Timed transcripts (SRT, VTT, JSON with segments) are matched to segments by time; a single text for a whole file is
 used per segment only when the file is one utterance, and otherwise measured at file level (report).
 """
@@ -18,8 +24,8 @@ from __future__ import annotations
 
 import soundfile as sf
 
-from .asr import mms_pass, use_cache
-from .common import Run, read_jsonl, write_jsonl
+from .asr import acoustic_score, mms_pass, use_cache
+from .common import ROOT, Run, read_jsonl, write_jsonl
 from .text import LANG_SCRIPT, cer, contrast_numbers, normalize, number_words, script_mix
 
 
@@ -59,6 +65,38 @@ def audit(row: dict, supplied: str, m: dict, prisma_check: list | None = None) -
     return not why, why
 
 
+MMS_FIELDS = ("mms_text", "fit_prisma", "oov_prisma", "unexplained_speech_s", "frames", "weakest_word", "word_check",
+              "mms_conf")
+
+
+def second_opinion(x: dict, lang: str, a, prisma, margin: float = 0.3) -> dict | None:
+    """Re-read the segment in the supplied language; return the fields to switch to if the audio prefers that reading."""
+    from .lid import MMS, PRISMA
+    if lang not in PRISMA or lang not in MMS or x.get("fit_prisma") is None:
+        return None
+    try:
+        res = prisma.transcribe(a, 16000, PRISMA[lang])
+    except Exception:                               # no second reading: the detected language stands, flagged
+        return None
+    text = (res.get("transcript") or "").strip()
+    if not text:
+        return None
+    m = mms_pass(a, MMS[lang], text)
+    if m.get("fit_prisma") is None:
+        return None
+    here, there = acoustic_score(x), acoustic_score(m)
+    if there <= here + margin:                    # the reviewer still sees the other reading and both scores
+        return {"language_check": {"supplied": lang, "score_detected": round(here, 3), "score_supplied": round(there, 3),
+                                   "switched": False, "text_supplied_language": text}}
+    return {k: m.get(k) for k in MMS_FIELDS} | {
+        "language": lang, "prisma_lang": PRISMA[lang], "mms_lang": MMS[lang], "prisma_text": text,
+        "prisma_model": res.get("model"), "text_source": "supplied_language", "lid_source": "supplied_language_verified",
+        "lid_before_supplied": x["language"], "language_conf": 0.9, "word_check_fixed": None, "word_check_auto": None,
+        "version_winner": None, "language_check": {"supplied": lang, "score_detected": round(here, 3),
+                                                   "score_supplied": round(there, 3), "switched": True,
+                                                   "text_detected_language": x.get("prisma_text")}}
+
+
 def run(r: Run) -> list[dict]:
     rows = list(read_jsonl(r.path("03_asr.jsonl")))
     sp = r.path("supplied.jsonl")
@@ -68,7 +106,8 @@ def run(r: Run) -> list[dict]:
     per_file = {}
     for x in rows:
         per_file[x["file_id"]] = per_file.get(x["file_id"], 0) + 1
-    n_ok = n_bad = 0
+    n_ok = n_bad = n_switch = 0
+    prisma = None
     for x in rows:
         for k in ("supplied_text", "supplied_text_ok", "supplied_issues", "supplied_fit", "prisma_cer_vs_supplied",
                   "supplied_language", "supplied_source"):
@@ -82,6 +121,15 @@ def run(r: Run) -> list[dict]:
         if not t or not normalize(t):
             continue
         a, _ = sf.read(r.work / x["audio_path"], dtype="float32")
+        if x["supplied_language"] and x["supplied_language"] != x.get("language"):
+            if prisma is None:
+                from .gnani import Prisma, load_env
+                load_env(ROOT / ".env"); load_env(ROOT.parent / "Agnani" / ".env")
+                prisma = Prisma(r.path("cache/prisma"))
+            alt = second_opinion(x, x["supplied_language"], a, prisma)
+            if alt:
+                x |= alt
+                n_switch += bool(alt["language_check"]["switched"])
         try:
             m = mms_pass(a, x["mms_lang"], t)
         except Exception as e:                     # no check possible: keep the text, let a person decide
@@ -93,5 +141,6 @@ def run(r: Run) -> list[dict]:
         n_ok += ok; n_bad += not ok
     write_jsonl(r.path("03_labels.jsonl"), rows)
     if sup:
-        print(f"labels: {len(sup)} files with supplied transcripts; {n_ok} segments verified, {n_bad} suspect", flush=True)
+        print(f"labels: {len(sup)} files with supplied transcripts; {n_ok} segments verified, {n_bad} suspect; "
+              f"{n_switch} segments moved to the supplied language by a second reading", flush=True)
     return rows
