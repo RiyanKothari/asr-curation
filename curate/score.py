@@ -29,7 +29,7 @@ from collections import Counter, defaultdict
 import numpy as np
 
 from .common import Run, read_jsonl, write_jsonl
-from .text import LANG_SCRIPT, NUMBER_SET, cer, normalize, numbers, repetition, script_mix
+from .text import LANG_SCRIPT, NUMBER_SET, cer, contrast_numbers, normalize, numbers, repetition, script_mix
 
 
 def clip01(v: float) -> float:
@@ -99,6 +99,13 @@ def detect(row: dict, f: dict, cfg: dict) -> list[tuple[str, str]]:
         issues.append(("number_not_heard", "review"))            # the audio does not support this amount, date or ID
     elif f["numbers"] and f["fit"] < -0.6:
         issues.append(("unverified_number", "review"))
+    # the two Prisma versions wrote different numbers for the same audio: an amount, date or ID is in doubt
+    for c in contrast_numbers(row.get("word_check_fixed"), row.get("word_check_auto"), row.get("language")):
+        chosen_is_a = row.get("text_source") != "auto"
+        if c["prefers"] is None:
+            issues.append(("versions_disagree_on_number", "review")); break
+        if (c["prefers"] == "a") != chosen_is_a:
+            issues.append(("number_contested", "review")); break
     if f["weakest_word"] < sc.get("word_min", -15.0):
         issues.append(("word_not_heard", "review"))              # one word the audio flatly contradicts
     if row["overlap_frac"] > 0.6:
@@ -185,6 +192,9 @@ def agreement_baselines(rows: list[dict], min_n: int = 20) -> dict[str, float]:
     return base
 
 
+AUDIO_ISSUES = ("overlapping_speech", "some_overlap", "uncertain_speaker", "clipped_audio", "low_snr", "no_speech")
+
+
 def score_row(row: dict, cfg: dict, base: dict | None = None) -> dict:
     f = features(row)
     base = base or {}
@@ -192,12 +202,25 @@ def score_row(row: dict, cfg: dict, base: dict | None = None) -> dict:
     issues = detect(row, f, cfg)
     q = quality(row, f)
     t, why = tier(issues, f, q, cfg)
-    return row | {"signals": f, "issues": [n for n, _ in issues], "issue_severity": dict(issues), "quality": q,
+    machine = t
+    if row.get("supplied_text"):
+        # a supplied transcript that the audio supports becomes the label; problems with the AUDIO still count
+        names = dict(issues)
+        audio_bad = [n for n in AUDIO_ISSUES if n in names]
+        if not row.get("supplied_text_ok"):
+            t, why = "review", "supplied_transcript_suspect"
+        elif any(names[n] == "reject" for n in audio_bad):
+            t, why = "reject", next(n for n in audio_bad if names[n] == "reject")
+        elif audio_bad:
+            t, why = "review", audio_bad[0]
+        else:
+            t, why = "accept", "supplied_transcript_verified"
+    return row | {"tier_machine": machine,"signals": f, "issues": [n for n, _ in issues], "issue_severity": dict(issues), "quality": q,
                   "tier": t, "tier_reason": why}
 
 
 def run(r: Run) -> list[dict]:
-    raw = list(read_jsonl(r.path("03_asr.jsonl")))
+    raw = list(read_jsonl(r.path("03_labels.jsonl") if r.path("03_labels.jsonl").exists() else r.path("03_asr.jsonl")))
     base = agreement_baselines(raw)
     r.path("04_agree_base.json").write_text(json.dumps(base, indent=1))
     print("MMS noise floor (median CER vs Prisma on well-fitting segments):", base)

@@ -24,9 +24,9 @@ import torch
 from .common import Run, read_jsonl, write_jsonl
 
 PRISMA = {"hi": "hi-IN", "kn": "kn-IN", "gu": "gu-IN", "bn": "bn-IN", "ta": "ta-IN", "te": "te-IN", "ml": "ml-IN",
-          "mr": "mr-IN", "pa": "pa-IN", "or": "or-IN", "en": "en-IN", "ur": "ur-IN"}
+          "mr": "mr-IN", "pa": "pa-IN", "or": "or-IN", "en": "en-IN", "ur": "ur-IN", "as": "as-IN"}
 MMS = {"hi": "hin", "kn": "kan", "gu": "guj", "bn": "ben", "ta": "tam", "te": "tel", "ml": "mal", "mr": "mar",
-       "pa": "pan", "or": "ory", "en": "eng", "ur": "urd-script_arabic"}
+       "pa": "pan", "or": "ory", "en": "eng", "ur": "urd-script_arabic", "as": "asm"}
 
 _model = None
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
+from pathlib import Path
 
 import numpy as np
 
@@ -157,6 +158,54 @@ def build(r: Run) -> str:
                 f"Prisma is called once per segment of speech ({H(man):.2f} h of speech from {raw_h:.2f} h of audio here). "
                 f"A data-centre GPU running plain fp16 avoids this card's fp16 penalty (section: engineering notes).")
         add("")
+
+    batches = sorted(r.path("ingest").glob("*/ingest.json")) if r.path("ingest").exists() else []
+    sup = st.get("supplied_transcripts")
+    if batches or sup:
+        add("## 6. Outside data (`curate ingest`)\n")
+        files = [f for b in batches for f in json.loads(b.read_text(encoding="utf-8"))["files"]]
+        st_c = Counter(f["status"] for f in files)
+        add(f"- {len(batches)} upload batch(es), {len(files)} files: {st_c.get('added', 0)} added, "
+            f"{st_c.get('duplicate', 0)} skipped as copies of audio already held, {st_c.get('unreadable', 0)} unreadable.")
+        dec = Counter(f.get("decoder") for f in files if f.get("status") == "added")
+        if dec:
+            add("- Decoded by: " + ", ".join(f"{k} ×{v}" for k, v in dec.items()) + "; formats: "
+                + ", ".join(f"{k} ×{v}" for k, v in Counter(Path(f["source"]).suffix.lower() for f in files).most_common()))
+        ext = [x for x in man if x.get("ingest_batch")]
+        if ext:
+            add(f"- {len(ext)} new segments, {H(ext) * 60:.1f} min: " + ", ".join(
+                f"{t} {len([x for x in ext if x['tier'] == t])}" for t in ("accept", "review", "reject")))
+        if sup:
+            add(f"- **Supplied transcripts checked against the audio:** {sup['segments']} segments, {sup['verified']} verified, "
+                f"{sup['suspect']} flagged (" + ", ".join(f"{k.replace('_', ' ')} ×{v}" for k, v in sup["suspect_reasons"].items()) + ").")
+            if sup.get("prisma_cer_vs_verified") is not None:
+                add(f"- Prisma's CER against the verified transcripts: **{sup['prisma_cer_vs_verified']}**. Of the segments the "
+                    f"machine alone would have accepted ({sup['machine_accepted']}), {sup['machine_precision']} had CER ≤ 10% "
+                    f"(CER {sup['machine_cer_of_accepted']}): precision measured on labelled speech, not planted errors.")
+        add("")
+
+    tr = sorted(r.path("train").glob("*/results.json")) if r.path("train").exists() else []
+    if tr:
+        add("## 7. Does the curation train a better model?\n")
+        add("MMS-1b-all's adapters and output layer fine-tuned on different selections of this dataset, same steps and "
+            "seed; scored on one whole held-out conversation per language (accepted labels) and on gold audio with "
+            "known text. CER, lower is better; the interval is a paired bootstrap of the difference.\n")
+        add("| language | held out | train min (curated / random / all) | base | curated | random | all |\n|---|---|---|---|---|---|---|")
+        notes = []
+        for f in tr:
+            res = json.loads(f.read_text())
+            c, z = res["cer"], res["sizes"]
+            for e in ("heldout", "gold"):
+                if e not in c.get("base", {}):
+                    continue
+                cell = lambda k: f"{c[k][e]:.3f}" if k in c and e in c[k] else "-"
+                add(f"| {res['lang']} ({e}, n={res['eval_sizes'][e]}) | {res['heldout_file'] if e == 'heldout' else 'known text'} | "
+                    f"{z['curated']['minutes']} / {z['random']['minutes']} / {z['all']['minutes']} | {cell('base')} | "
+                    f"**{cell('curated')}** | {cell('random')} | {cell('all')} |")
+            for k, v in res.get("compare", {}).items():
+                notes.append(f"{res['lang']} {k}: {v['diff']:+.4f} [{v['ci95'][0]:+.4f}, {v['ci95'][1]:+.4f}]")
+        add("\nDifferences (curated minus other; negative = curated better; an interval spanning 0 is not a result):\n")
+        add("\n".join(f"- {n}" for n in notes) + "\n")
     return "\n".join(L) + "\n"
 
 

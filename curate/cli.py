@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import importlib
+import json
 import time
 
 import typer
 
 from .common import Run
 
-STAGES = ["probe", "segment", "lid", "asr", "score", "bench", "selftest", "export", "report"]
+STAGES = ["probe", "segment", "lid", "asr", "labels", "score", "bench", "selftest", "export", "report"]
 app = typer.Typer(add_completion=False)
 
 
@@ -117,6 +118,40 @@ def merge(n: int = typer.Option(..., "--shards", help="N: how many shards ran"),
             a["x_realtime"] = round(a["audio_hours"] * 3600 / a["seconds"], 1) if a["seconds"] else None
             a["shards"] = n
     r.path("throughput.json").write_text(json.dumps(tp_all, indent=2))
+
+
+@app.command()
+def ingest(paths: list[str] = typer.Argument(..., help="audio/video files, folders or zips, with any transcripts"),
+           config: str = "config.yaml", language: str = typer.Option(None, help="language of the transcripts, if known"),
+           stop: str = typer.Option("report", "--to", help="last global stage to rerun after the new files")):
+    """Add outside audio (any format, video too) and its transcripts to the dataset, then rerun the global stages."""
+    from .ingest import ingest as go
+    rep = go(Run(config), paths, language=language, stop=stop, log=typer.echo)
+    added = [f for f in rep["files"] if f.get("status") == "added"]
+    typer.echo(f"ingest {rep['batch']}: {len(added)} added, "
+               f"{sum(f.get('status') == 'duplicate' for f in rep['files'])} duplicates skipped, "
+               f"{sum(f.get('status') == 'unreadable' for f in rep['files'])} unreadable, {rep['transcripts']} transcripts")
+
+
+@app.command()
+def train(lang: list[str] = typer.Option(None, help="languages (default: every language with 150+ accepted segments)"),
+          config: str = "config.yaml", k: int = typer.Option(8, help="top layers to run during training"),
+          mode: str = typer.Option("adapters", help="adapters: adapters + output layer; layers: the whole top K"),
+          epochs: float = 4.0, lr: float = 1e-3, seed: int = 0,
+          conditions: str = typer.Option("curated,random,all", help="which training selections to compare")):
+    """Train MMS on the curated data and on uncurated selections of it; compare them on held-out and gold audio."""
+    from . import train as t
+    res = t.run(Run(config), langs=lang or None, k=k, mode=mode, epochs=epochs, lr=lr, seed=seed,
+                conditions=tuple(conditions.split(",")))
+    for x in res:
+        typer.echo(f"{x['lang']}: " + json.dumps(x["cer"]))
+
+
+@app.command()
+def serve(config: str = "config.yaml", port: int = 8793):
+    """A local page (127.0.0.1 only) to drop in outside audio and transcripts and see what the pipeline made of them."""
+    from .serve import serve as go
+    go(config, port)
 
 
 @app.command()

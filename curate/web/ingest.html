@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add audio to the dataset</title>
+<style>
+  :root { --bg:#fafaf9; --fg:#1c1917; --mut:#78716c; --line:#e7e5e4; --card:#fff; --ok:#15803d; --bad:#b91c1c; --warn:#b45309; --acc:#1d4ed8; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0c0a09; --fg:#f5f5f4; --mut:#a8a29e; --line:#292524; --card:#1c1917; --acc:#93c5fd; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Kannada", "Noto Sans Bengali", "Noto Sans Tamil", "Noto Sans Gujarati", sans-serif; }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:baseline; flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; }
+  header a { color:var(--acc); font-size:13px; }
+  main { max-width:920px; margin:0 auto; padding:20px 16px 60px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; }
+  .mut { color:var(--mut); font-size:13px; }
+  #drop { border:2px dashed var(--line); border-radius:10px; padding:34px 16px; text-align:center; cursor:pointer; }
+  #drop.over { border-color:var(--acc); }
+  #files { margin:10px 0 0; padding:0; list-style:none; font-size:13px; max-height:180px; overflow:auto; }
+  #files li { display:flex; justify-content:space-between; border-bottom:1px solid var(--line); padding:3px 0; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+  select, button { font:inherit; padding:7px 12px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--fg); }
+  button.go { background:var(--fg); color:var(--bg); border-color:var(--fg); cursor:pointer; }
+  button:disabled { opacity:.45; cursor:default; }
+  pre { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px; font-size:12px; max-height:260px; overflow:auto; white-space:pre-wrap; margin:0; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:10px; }
+  .kpi { border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .kpi b { display:block; font-size:22px; font-variant-numeric:tabular-nums; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  td, th { text-align:left; padding:6px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mut); font-weight:500; }
+  .t-accept { color:var(--ok); } .t-review { color:var(--warn); } .t-reject { color:var(--bad); }
+  .sup { color:var(--mut); font-size:12px; }
+  audio { height:28px; width:180px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Add audio to the dataset</h1>
+  <span class="mut">local only · runs on this machine</span>
+  <a href="/dataset/review.html">review queue</a>
+  <a href="/dataset/dashboard.html">dashboard</a>
+</header>
+<main>
+  <section class="card">
+    <div id="drop">
+      <b>Drop audio or video here</b>, or click to choose files<br>
+      <span class="mut">wav · mp3 · m4a · ogg · opus · flac · amr · mp4 · mkv · webm · zip — with transcripts if you have them:
+      same-name .txt / .srt / .vtt / .json, or a .csv / .tsv / .jsonl manifest (audio + text columns)</span>
+      <input id="pick" type="file" multiple hidden>
+    </div>
+    <ul id="files"></ul>
+    <div class="row">
+      <label class="mut" for="lang">Transcript language</label>
+      <select id="lang">
+        <option value="">detect</option><option value="hi">Hindi</option><option value="kn">Kannada</option>
+        <option value="bn">Bengali</option><option value="ta">Tamil</option><option value="te">Telugu</option>
+        <option value="gu">Gujarati</option><option value="mr">Marathi</option><option value="ml">Malayalam</option>
+        <option value="pa">Punjabi</option><option value="en">English</option>
+      </select>
+      <button class="go" id="go" disabled>Add to dataset</button>
+      <span class="mut" id="state"></span>
+    </div>
+  </section>
+  <section class="card" id="logcard" hidden>
+    <pre id="log"></pre>
+  </section>
+  <section class="card" id="result" hidden></section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+let chosen = [];
+const fmtMB = n => (n / 1048576).toFixed(1) + " MB";
+function show() {
+  $("#files").innerHTML = chosen.map(f => `<li><span>${esc(f.webkitRelativePath || f.name)}</span><span class="mut">${fmtMB(f.size)}</span></li>`).join("");
+  $("#go").disabled = !chosen.length;
+}
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+$("#drop").onclick = () => $("#pick").click();
+$("#pick").onchange = e => { chosen = chosen.concat([...e.target.files]); show(); };
+$("#drop").ondragover = e => { e.preventDefault(); $("#drop").classList.add("over"); };
+$("#drop").ondragleave = () => $("#drop").classList.remove("over");
+$("#drop").ondrop = async e => {
+  e.preventDefault(); $("#drop").classList.remove("over");
+  const items = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+  const walk = (entry, prefix) => new Promise(res => {
+    if (entry.isFile) entry.file(f => { Object.defineProperty(f, "webkitRelativePath", {value: prefix + f.name}); res([f]); });
+    else entry.createReader().readEntries(async es => res((await Promise.all(es.map(x => walk(x, prefix + entry.name + "/")))).flat()));
+  });
+  chosen = chosen.concat((await Promise.all(items.map(x => walk(x, "")))).flat()); show();
+};
+$("#go").onclick = async () => {
+  $("#go").disabled = true; $("#logcard").hidden = false; $("#result").hidden = true;
+  const up = [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, "0")).join("");
+  for (const [i, f] of chosen.entries()) {
+    $("#state").textContent = `uploading ${i + 1}/${chosen.length}`;
+    const name = encodeURIComponent(f.webkitRelativePath || f.name);
+    const r = await fetch(`/upload?up=${up}&name=${name}`, {method: "PUT", body: f});
+    if (!r.ok) { $("#state").textContent = `upload failed (${r.status}) on ${f.name}`; $("#go").disabled = false; return; }
+  }
+  const r = await fetch(`/ingest?up=${up}&language=${$("#lang").value}`, {method: "POST"});
+  const j = await r.json();
+  if (!r.ok) { $("#state").textContent = j.error || "could not start"; $("#go").disabled = false; return; }
+  poll(j.job);
+};
+async function poll(id) {
+  const j = await (await fetch(`/job?id=${id}`)).json();
+  $("#log").textContent = j.log.join("\n"); $("#log").scrollTop = 1e9;
+  $("#state").textContent = j.status === "running" ? "processing… (transcription and checks run on this machine)" : j.status;
+  if (j.status === "running") return setTimeout(() => poll(id), 1500);
+  $("#go").disabled = false; chosen = []; show();
+  if (j.status === "done") result(j);
+}
+function result(j) {
+  const s = j.summary, rep = j.report, el = $("#result"); el.hidden = false;
+  const added = rep.files.filter(f => f.status === "added").length, dup = rep.files.filter(f => f.status === "duplicate");
+  const bad = rep.files.filter(f => f.status === "unreadable");
+  const h = k => ((s.hours[k] || 0) * 60).toFixed(1);
+  let html = `<div class="kpis">
+    <div class="kpi"><b>${added}</b><span class="mut">files added</span></div>
+    <div class="kpi"><b>${s.segments}</b><span class="mut">segments</span></div>
+    <div class="kpi"><b class="t-accept">${h("accept")} min</b><span class="mut">accepted</span></div>
+    <div class="kpi"><b class="t-review">${h("review")} min</b><span class="mut">for review</span></div>
+    <div class="kpi"><b class="t-reject">${h("reject")} min</b><span class="mut">rejected</span></div>`;
+  if (s.supplied.segments) html += `<div class="kpi"><b>${s.supplied.verified}/${s.supplied.segments}</b><span class="mut">your transcripts verified by the audio</span></div>`;
+  if (s.supplied.prisma_cer_vs_verified != null) html += `<div class="kpi"><b>${(100 * s.supplied.prisma_cer_vs_verified).toFixed(1)}%</b><span class="mut">Prisma CER against your verified transcripts</span></div>`;
+  html += `</div>`;
+  if (dup.length) html += `<p class="mut">Skipped ${dup.length} copy(ies) of audio already in the corpus: ${dup.map(d => esc(d.source.split(/[\\/]/).pop()) + " = " + esc(d.duplicate_of) + " (" + d.match.replace(/_/g, " ") + ")").join(", ")}</p>`;
+  if (bad.length) html += `<p class="t-reject">Could not read: ${bad.map(d => esc(d.source.split(/[\\/]/).pop())).join(", ")}</p>`;
+  const sus = Object.entries(s.supplied.suspect);
+  if (sus.length) html += `<p class="mut">Your transcripts flagged: ${sus.map(([k, v]) => esc(k.replace(/_/g, " ")) + " ×" + v).join(" · ")}</p>`;
+  html += `<table><tr><th>segment</th><th>tier</th><th>label</th></tr>` + s.examples.map(x => `<tr>
+    <td><audio controls preload="none" src="/dataset/${esc(x.audio_filepath)}"></audio><div class="sup">${esc(x.language)} · ${x.duration_s.toFixed(1)} s</div></td>
+    <td class="t-${x.tier}">${x.tier}<div class="sup">${esc(x.tier_reason.replace(/_/g, " "))}</div></td>
+    <td>${esc(x.text)}${x.supplied_text && x.supplied_text !== x.text ? `<div class="sup">yours: ${esc(x.supplied_text)}</div>` : ""}${x.supplied_text && x.prisma_text !== x.text ? `<div class="sup">Prisma: ${esc(x.prisma_text)}</div>` : ""}${(x.supplied_issues || []).length ? `<div class="sup t-review">${esc(x.supplied_issues.join(", ").replace(/_/g, " "))}</div>` : ""}</td></tr>`).join("") + `</table>`;
+  if (s.segments > s.examples.length) html += `<p class="mut">First ${s.examples.length} of ${s.segments} shown; all are in the <a href="/dataset/review.html">review queue</a> and the manifest.</p>`;
+  el.innerHTML = html;
+}
+</script>
+</body>
+</html>

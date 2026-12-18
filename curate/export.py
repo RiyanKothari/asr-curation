@@ -30,6 +30,9 @@ FIELDS = [  # the metadata kept per segment (question 7), in reading order
     "prisma_auto_model", "text_source", "prisma_fixed_text", "fit_fixed", "fit_auto", "versions_cer", "version_winner",
     "agree_cer", "cps", "quality", "p_good", "tier", "tier_reason", "issues", "needs_review",
     "review_priority", "benchmark_match", "pipeline_version", "config_hash", "code_rev",
+    # outside transcripts (curate ingest): what was supplied, whether the audio supports it, and what it says of Prisma
+    "label_source", "tier_machine", "supplied_text", "supplied_text_ok", "supplied_issues", "supplied_fit",
+    "prisma_cer_vs_supplied", "supplied_language", "supplied_source", "ingest_batch",
 ]
 
 
@@ -42,9 +45,11 @@ def run(r: Run) -> list[dict]:
         dst = out_dir / "audio" / lang / f"{x['segment_id']}.wav"
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(r.work / x["audio_path"], dst)
-        row = x | {"audio_filepath": str(dst.relative_to(out_dir)).replace("\\", "/"), "text": x["prisma_text"],
+        label = x["supplied_text"] if x.get("supplied_text_ok") else x["prisma_text"]
+        row = x | {"audio_filepath": str(dst.relative_to(out_dir)).replace("\\", "/"), "text": label,
+                   "label_source": "supplied" if x.get("supplied_text_ok") else "prisma",
                    "agree_cer": x["signals"]["agree_cer"], "cps": x["signals"]["cps"], "needs_review": x["tier"] == "review"}
-        final.append({k: row.get(k) for k in FIELDS} | {"text_norm": text_norm(x["prisma_text"])})
+        final.append({k: row.get(k) for k in FIELDS} | {"text_norm": text_norm(label)})
 
     # training-grade extras: benchmark sentences and duplicates out, leak-free splits, sampling weights
     dups = find_duplicates(final, out_dir)

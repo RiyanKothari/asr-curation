@@ -242,7 +242,8 @@ def best_of_two(x: np.ndarray, row: dict, fixed_text: str, fixed_model: str | No
     ma = mms_pass(x, row["mms_lang"], auto)
     a, f = acoustic_score(ma), acoustic_score(m)
     winner = "auto" if a > f + margin else "fixed_code" if f > a + margin else "tie"
-    out |= {"fit_auto": ma.get("fit_prisma"), "versions_cer": round(cer(fixed_text, auto), 3), "version_winner": winner}
+    out |= {"fit_auto": ma.get("fit_prisma"), "versions_cer": round(cer(fixed_text, auto), 3), "version_winner": winner,
+            "word_check_fixed": m.get("word_check"), "word_check_auto": ma.get("word_check")}
     if winner == "auto" or not fixed_text.strip():
         out |= {**ma, "prisma_text": auto, "prisma_model": row.get("prisma_auto_model"), "text_source": "auto"}
     return out

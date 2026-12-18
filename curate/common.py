@@ -28,12 +28,15 @@ class Run:
         if shard:
             self.work = self.work / f"shard-{self.shard[0]}-of-{self.shard[1]}"
         self.work.mkdir(parents=True, exist_ok=True)
+        self.shared = None            # set by ingest: a batch runs in its own folder but uses the main run's caches
 
     def owns(self, name: str) -> bool:
         i, n = self.shard
         return int(hashlib.sha1(name.encode()).hexdigest()[:8], 16) % n == i
 
     def path(self, name: str) -> Path:
+        if self.shared is not None and name.startswith("cache"):
+            return self.shared / name
         return self.work / name
 
     @property

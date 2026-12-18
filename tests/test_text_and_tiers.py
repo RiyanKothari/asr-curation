@@ -103,3 +103,21 @@ def test_agreement_baselines_use_only_well_fitting_segments():
     rows = [{"language": "kn", "fit_prisma": -0.1, "prisma_text": "ಅಬಕ", "mms_text": "ಅಬಕ"}] * 25 + \
            [{"language": "kn", "fit_prisma": -3.0, "prisma_text": "ಅಬಕ", "mms_text": "ಜಜಜ"}] * 100
     assert agreement_baselines(rows)["kn"] == 0.0
+
+
+def test_inflected_and_colloquial_numbers():
+    from curate.text import numbers
+    assert numbers("ಮೂರನೇ ತಾರೀಖು", "kn") == ["ಮೂರನೇ"]
+    assert numbers("তিনটে টাকা", "bn") == ["তিনটে"]
+    assert numbers("ரெண்டு நாள்", "ta") == ["ரெண்டு"]
+    assert numbers("एकदम ठीक", "hi") == []          # a word that merely starts with a number is not one
+
+
+def test_contrast_numbers_prefers_what_was_heard():
+    from curate.text import contrast_numbers
+    sup = [["ನನ್ನ", 0.0], ["ಎರಡು", -5.9], ["ಸಾವಿರ", -1.6]]
+    pri = [["ನನ್ನ", 0.0], ["ಐದು", -0.4], ["ಸಾವಿರ", -1.6]]
+    c = contrast_numbers(sup, pri, "kn")
+    assert len(c) == 1 and c[0]["a"] == "ಎರಡು" and c[0]["b"] == "ಐದು" and c[0]["prefers"] == "b"
+    assert contrast_numbers(sup, [["ನನ್ನ", 0.0], ["ಐದು", -4.0], ["ಸಾವಿರ", -1.6]], "kn")[0]["prefers"] is None   # too close
+    assert contrast_numbers([["a", 0.0], ["b", -9]], [["a", 0.0], ["c", 0.0]], "kn") == []                        # not numbers

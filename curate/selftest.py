@@ -211,6 +211,21 @@ def calibrate(examples: list[dict]):
                  "weights": dict(zip(FEATS, np.round(clf.coef_[0], 3).tolist())), "intercept": round(float(clf.intercept_[0]), 3)}
 
 
+def supplied_summary(rows: list[dict]) -> dict | None:
+    sup = [x for x in rows if x.get("supplied_text")]
+    if not sup:
+        return None
+    ok = [x for x in sup if x.get("supplied_text_ok")]
+    acc = [x for x in ok if x.get("tier_machine") == "accept"]
+    w = lambda xs: sum(len(x["supplied_text"]) for x in xs) or 1
+    return {"segments": len(sup), "verified": len(ok), "suspect": len(sup) - len(ok),
+            "suspect_reasons": dict(Counter(i for x in sup for i in (x.get("supplied_issues") or []))),
+            "prisma_cer_vs_verified": round(sum(x["prisma_cer_vs_supplied"] * len(x["supplied_text"]) for x in ok) / w(ok), 4) if ok else None,
+            "machine_accepted": len(acc),
+            "machine_precision": round(float(np.mean([x["prisma_cer_vs_supplied"] <= 0.10 for x in acc])), 3) if acc else None,
+            "machine_cer_of_accepted": round(sum(x["prisma_cer_vs_supplied"] * len(x["supplied_text"]) for x in acc) / w(acc), 4) if acc else None}
+
+
 def run(r: Run) -> list[dict]:
     load_env(ROOT / ".env"); load_env(ROOT.parent / "Agnani" / ".env")
     rng = random.Random(r.cfg["selftest"]["seed"])
@@ -238,10 +253,13 @@ def run(r: Run) -> list[dict]:
     sig = {x["segment_id"]: x["signals"] for x in rows}
     human = [{"signals": sig[h["segment_id"]], "label_good": h["label_good"]}
              for h in (read_jsonl(hp) if hp.exists() else []) if h["segment_id"] in sig]
-    clf, cal = calibrate(can + ka + real + human)
+    # outside transcripts the audio verified (curate ingest): real speech, a real reference for Prisma's text
+    sup_rows = [x for x in rows if x.get("supplied_text_ok") and x.get("prisma_cer_vs_supplied") is not None]
+    supplied = [{"signals": x["signals"], "label_good": int(x["prisma_cer_vs_supplied"] <= 0.10)} for x in sup_rows]
+    clf, cal = calibrate(can + ka + real + human + supplied)
     if cal:
         cal["sources"] = {"planted_bad": len(can), "known_answer": len(ka), "real_speech_with_reference": len(real),
-                          "human_review": len(human)}
+                          "human_review": len(human), "supplied_transcripts": len(supplied)}
     if clf is not None:
         for x in rows:
             x["p_good"] = round(float(clf.predict_proba([featvec(x["signals"])])[0, 1]), 3)
@@ -274,6 +292,9 @@ def run(r: Run) -> list[dict]:
                            if (v := [k for k in ka if k["profile"] == p])},
         },
         "calibration": cal,
+        # what verified outside transcripts say about the machine's own decisions: precision of what it would have
+        # accepted on its own, measured on real labelled speech instead of planted errors or synthetic audio
+        "supplied_transcripts": supplied_summary(rows),
         "prisma_calls": prisma.calls,
     }
     write_jsonl(r.path("05_canaries.jsonl"), can)
