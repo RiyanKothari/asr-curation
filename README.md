@@ -15,7 +15,7 @@ key. The results are produced by the run itself (`runs/<name>/REPORT.md`).
 **New in v2: [docs/V2.md](docs/V2.md).** `curate ingest` takes any outside audio or video with whatever transcripts
 come with it, and checks those transcripts against the audio instead of trusting them. On two known-answer uploads,
 all 26 wrong transcripts were flagged and all 10 correct ones verified (the second set was unseen until the rules were
-final). `curate serve` does the same from a local upload page. `curate train` trains MMS on curated and uncurated
+final). `curate serve` opens a local console over the run ([docs/CONSOLE.md](docs/CONSOLE.md)). It has the dataset by language and tier, an evidence view that places every transcript word on the waveform where the audio says it is spoken, a keyboard review queue whose decisions fold back into the dataset and the self-test, drag-and-drop ingest, and pages for the self-test, redaction, training results and exports. `curate train` trains MMS on curated and uncurated
 selections and measures whether the curation helped. On an hour of Kannada it did not, measurably: more audio beat
 purer labels. The recommendation that follows (train on accept + review, drop rejects) is in the doc.
 Also new: personal numbers are cut from the text **and the audio** (8/8 on known-answer calls; Prisma no longer hears
@@ -154,7 +154,7 @@ python -m curate.cli run --from score                        # global stages onc
 python -m http.server -d runs/sample/dataset                 # then open /review.html to review
 python -m curate.cli apply-review decisions.json             # fold human decisions back in
 python -m curate.cli ingest new_calls/ vendor_labels.csv     # add outside audio (any format, video too) + transcripts
-python -m curate.cli serve                                   # the same from a page at http://127.0.0.1:8793
+python -m curate.cli serve                                   # the console at http://127.0.0.1:8793 (local only)
 python -m curate.cli train --lang kn                         # train MMS on curated vs random vs all; compare
 python -m curate.cli train --lang kn --noise 0.3             # the same with 30% of labels corrupted
 pytest -q

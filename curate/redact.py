@@ -46,25 +46,82 @@ def digit_words(lang: str) -> set[str]:
     return set(units) | set(EXTRA_DIGITS.get(lang, "").split())
 
 
+_INDIC = str.maketrans("०१२३४५६७८९০১২৩৪৫৬৭৮৯૦૧૨૩૪૫૬૭૮૯௦௧௨௩௪௫௬௭௮௯౦౧౨౩౪౫౬౭౮౯೦೧೨೩೪೫೬೭೮೯", "0123456789" * 6)
+_EN = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+                                  "fifteen sixteen seventeen eighteen nineteen".split())} | {
+       w: 10 * i for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)} | {"oh": 0}
+# colloquial units that Prisma writes in call speech, with their values ("இருபத்தி ரெண்டு" = 22)
+COLLOQUIAL = {"ta": {"ரெண்டு": 2, "மூணு": 3, "நாலு": 4, "அஞ்சு": 5}}
+# a run followed by a currency word is an amount ("eighty sixty rupees"), never an identifier; stems cover inflections
+CURRENCY = ("rupee", "rs", "inr", "रुप", "रूप", "पैस", "ರೂಪ", "ரூப", "రూప", "രൂപ", "টাকা", "টাকার", "ਰੁਪ", "રૂપ", "पैसा", "डॉलर", "dollar")
+_lex: dict[str, dict[str, int]] = {}
+
+
+def values(lang: str) -> dict[str, int]:
+    """word -> value 0-99, as Prisma spells it (curate/number_lexicon.json, harvested by tools/harvest_numbers.py)."""
+    if lang not in _lex:
+        import json
+        from .common import ROOT
+        p = ROOT / "curate" / "number_lexicon.json"
+        lex = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+        _lex[lang] = _EN if lang == "en" else lex.get(lang, {}).get("words", {}) | COLLOQUIAL.get(lang, {})
+    return _lex[lang]
+
+
+def _token(w: str, lang: str, dw: set[str]) -> tuple[int, int | None] | None:
+    """(digits it stands for, value if known) for a number word, or None if the word is not one."""
+    v = values(lang).get(w)
+    if v is not None:
+        return (1 if v < 10 else 2), v
+    if w in dw:
+        return 1, None
+    d = w.translate(_INDIC)
+    if d.isascii() and d.isdigit():
+        return len(d), int(d) if len(d) <= 2 else None
+    return None
+
+
 def find_runs(words: list[str], lang: str, min_digits: int = 4) -> list[tuple[int, int, int]]:
-    """[(first word, last word, digits)] for each run of spoken digits long enough to be an identifier."""
+    """[(first word, last word, digits)] for each spoken run of digits long enough to be an identifier.
+
+    A run is any sequence of 0-99 number words, digits as written, and "double"/"triple": "nine eight four five",
+    "ninety-eight forty-five sixty-seven", "double nine forty-five". A tens word followed by a unit ("forty" "five")
+    is one two-digit group. A scale word (hundred, thousand, lakh) or any other word ends the run, so amounts are not
+    runs. Three shapes are not identifiers either: a year ("twenty twenty-four", "nineteen ninety"), a rough range
+    ("ten twelve people", "twenty twenty-five rupees"), reduplication ("ten ten each", "two two three three hours"),
+    and a run followed by a currency word ("forty five twenty rupees" is money).
+    """
     dw = digit_words(lang)
     runs, i = [], 0
     while i < len(words):
-        j, digits, mult = i, 0, 1
+        j, digits, mult, groups = i, 0, 1, []
         while j < len(words):
             w = words[j]
             if w in MULTIPLIERS:
-                mult = MULTIPLIERS[w]
-            elif w in dw:
-                digits += mult; mult = 1
-            elif w.isdigit() or w.translate(str.maketrans("०१२३४५६७८९০১২৩৪৫৬৭৮৯૦૧૨૩૪૫૬૭૮૯௦௧௨௩௪௫௬௭௮௯౦౧౨౩౪౫౬౭౮౯೦೧೨೩೪೫೬೭೮೯",
-                                                       "0123456789" * 6)).isdigit():
-                digits += len(w); mult = 1
-            else:
+                mult = MULTIPLIERS[w]; j += 1; continue
+            t = _token(w, lang, dw)
+            if t is None:
                 break
+            n, v = t
+            if groups and mult == 1 and v is not None and 1 <= v <= 9 and groups[-1][1] in range(20, 100, 10) \
+                    and groups[-1][0] == 2 and groups[-1][2]:
+                groups[-1] = (2, groups[-1][1] + v, False)          # "forty" + "five" = 45: still two digits
+            else:
+                groups += [(n, v, v is not None and v >= 20 and v % 10 == 0)] * mult
+                digits += n * mult
+            mult = 1
             j += 1
-        if digits >= min_digits:
+        two = [g for g in groups if g[0] == 2]
+        exempt = len(groups) == 2 and len(two) == 2 and None not in (two[0][1], two[1][1]) and (
+            two[0][1] in (19, 20) or 0 < two[1][1] - two[0][1] <= 10)
+        # reduplication: Indian languages repeat a number to mean "each" or "about" ("दस दस" ten apiece, "two two three
+        # three hours" two or three hours each). A short run made only of repeated pairs is that, not an identifier.
+        ws = [w for w in words[i:j] if w not in MULTIPLIERS]
+        if len(ws) <= 4 and len(ws) % 2 == 0 and all(ws[k] == ws[k + 1] for k in range(0, len(ws), 2)):
+            exempt = True
+        if j < len(words) and words[j].startswith(CURRENCY):
+            exempt = True
+        if digits >= min_digits and not exempt:
             runs.append((i, j - 1, digits)); i = j
         else:
             i += 1
@@ -138,10 +195,12 @@ def run(r: Run) -> list[dict]:
     out_dir = r.path("segments_redacted"); out_dir.mkdir(exist_ok=True)
     n_seg = n_runs = n_audio = 0
     for x in rows:
-        for k in ("pii_runs", "pii_spans_s", "audio_redacted_path", "pii_audio_redacted"):
-            x.pop(k, None)
         lang = x.get("language")
         label = x["supplied_text"] if x.get("supplied_text_ok") else x.get("prisma_text")
+        if MASK in (label or "") and (x.get("pii_audio_redacted") or x.get("tier_reason") == "pii_not_locatable_in_audio"):
+            continue                    # already redacted by an earlier pass: its digits are gone, so keep what it found
+        for k in ("pii_runs", "pii_spans_s", "audio_redacted_path", "pii_audio_redacted"):
+            x.pop(k, None)
         w = _words(label or "")
         runs = find_runs(w, lang, n_min)
         hits = {f: mask_text(x.get(f), lang, n_min) for f in TEXT_FIELDS}

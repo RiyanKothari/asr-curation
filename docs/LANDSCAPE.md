@@ -54,7 +54,7 @@ reports on Gnani's Feb 2026 launches; DPDP Rules 2025 coverage (DLA Piper, Calle
 
 | Feature | How it was checked | Result |
 |---|---|---|
-| Redaction (`redact`) | `tools/make_pii_demo.py`: 4 languages × (a dictated identifier, a stated amount), Timbre speech through a phone line; `tools/check_redaction.py` sends each **redacted** clip back to Prisma | 8/8: all identifiers masked and cut, Prisma no longer hears a single digit of them ("मेरा खाता नंबर है"); all amounts untouched |
+| Redaction (`redact`) | `tools/make_pii_demo.py`: dictated identifiers (digit by digit, and in pairs), amounts, years, ranges, in 6 languages, Timbre speech through a phone line; `tools/check_redaction.py` sends each **redacted** clip back to Prisma | 8/8 digit by digit, 10/10 grouped (one keep-clip passed vacuously, see V2.md): identifiers masked and cut, Prisma no longer hears a single number word; amounts and ranges untouched; on the 82-file sample, 0 false cuts after reduplication and currency rules |
 | Quality (`quality`) | DNSMOS reproduced from Microsoft's reference script (same windows, hops, calibration); a unit test checks that added noise lowers the background score | see the sample run, report section 5b |
 | Review diversity | unit test: a speaker's 2nd and 3rd doubtful clips rank below another speaker's 1st | passes |
 | NeMo tarred buckets | unit test: clips land in the right duration bucket and every manifest line names a file inside its tar | passes |

@@ -167,3 +167,17 @@ def test_second_reading_in_supplied_language(monkeypatch):
     assert kept == {"language_check": {"supplied": "ta", "score_detected": -1.2, "score_supplied": -1.1, "switched": False,
                                        "text_supplied_language": "நாளை"}}
     assert lab.second_opinion(seg, "xx", None, _FakePrisma("a")) is None          # a language Prisma does not have
+
+
+def test_empty_and_silent_files_are_skipped(tmp_path):
+    import numpy as np
+    import soundfile as sf
+    from curate.common import Run
+    from curate.ingest import ingest
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("input_dir: in\nwork_dir: work\n", encoding="utf-8")
+    src = tmp_path / "drop"; src.mkdir()
+    sf.write(src / "silent.wav", np.zeros(16000, np.float32), 16000)
+    sf.write(src / "blip.wav", np.ones(100, np.float32) * 0.1, 16000)
+    rep = ingest(Run(str(cfg)), [str(src)], run_global=False, log=lambda s: None)
+    assert sorted(f["status"] for f in rep["files"]) == ["empty", "empty"]

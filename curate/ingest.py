@@ -227,6 +227,9 @@ class Index:
 def ingest(r: Run, paths: list[str], language: str | None = None, run_global: bool = True,
            stop: str = "report", log=print) -> dict:
     batch = time.strftime("%Y%m%d-%H%M%S")
+    k = 1
+    while (r.path("ingest") / batch).exists():           # two batches in one second must not share a folder
+        batch = f"{time.strftime('%Y%m%d-%H%M%S')}-{k}"; k += 1
     bdir = r.path("ingest") / batch
     inp = bdir / "input"; inp.mkdir(parents=True, exist_ok=True)
     audio, label_files = collect(paths, bdir / "unzipped")
@@ -251,6 +254,9 @@ def ingest(r: Run, paths: list[str], language: str | None = None, run_global: bo
         except Exception as e:
             entry |= {"status": "unreadable", "error": str(e)[:200]}
             report["files"].append(entry); log(f"  {f.name}: unreadable ({e})"); continue
+        if a.shape[0] < int(0.3 * sr) or not np.any(a):     # nothing to hear: no segment could come of it
+            entry |= {"status": "empty", "duration_s": round(a.shape[0] / max(sr, 1), 2)}
+            report["files"].append(entry); log(f"  {f.name}: skipped, no audio in it"); continue
         if a.shape[1] > 2:                                  # surround or multi-mic: keep a mono mix, say so
             entry["downmixed_from_channels"] = int(a.shape[1]); a = a.mean(1, keepdims=True)
         dup, how_dup = idx.match(a, sr)

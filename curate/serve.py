@@ -3,7 +3,9 @@
 Bound to 127.0.0.1 only: the corpus is confidential, so nothing here is reachable from another machine.
 One ingest runs at a time (the GPU holds one copy of each model).
 
-    GET  /                      the upload page
+    GET  /                      the console (curate/web/console): overview, segments, review, ingest, trust, outputs
+    GET  /api/...               JSON views of the run (curate/api.py); POST /api/decide, /api/apply for review
+    GET  /api/audio?id=&v=      a segment's audio: v=original (as recorded) or dataset (what ships, redacted)
     PUT  /upload?up=ID&name=F   one file of an upload, raw body
     POST /ingest?up=ID          run `curate ingest` on that upload in the background -> {job}
     GET  /job?id=J              progress log, then the batch summary
@@ -24,6 +26,9 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .common import Run, read_jsonl
 
 WEB = Path(__file__).parent / "web"
+CONSOLE = WEB / "console"
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+         ".woff2": "font/woff2", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8"}
 MAX_FILE = 2 << 30                      # 2 GiB per file
 JOBS: dict[str, dict] = {}
 LOCK = threading.Lock()                 # one ingest at a time
@@ -67,16 +72,93 @@ def make_handler(r: Run):
             self.send_response(code); self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 
+        def _foreign(self) -> bool:
+            """True for a request another site could have sent: a wrong Host (DNS rebinding) or a foreign Origin."""
+            host = (self.headers.get("Host") or "").split(":")[0]
+            if host not in ("127.0.0.1", "localhost"):
+                return True
+            origin = self.headers.get("Origin")
+            if origin and not re.fullmatch(r"http://(127\.0\.0\.1|localhost)(:\d+)?", origin):
+                return True
+            return False
+
         def _q(self):
             u = urlparse(self.path)
             return u.path, {k: v[0] for k, v in parse_qs(u.query).items()}
 
+        def _bytes(self, b: bytes, ctype: str, code: int = 200, extra: dict | None = None):
+            self.send_response(code); self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(b)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(b)
+
+        def _file(self, p: Path, ctype: str):
+            """A file with HTTP range support, so the audio player can seek."""
+            size = p.stat().st_size
+            rng = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+            if rng and (rng.group(1) or rng.group(2)):
+                a = int(rng.group(1)) if rng.group(1) else size - int(rng.group(2))
+                b = int(rng.group(2)) if rng.group(1) and rng.group(2) else size - 1
+                a, b = max(0, a), min(b, size - 1)
+                if a > b:
+                    return self._bytes(b"", ctype, 416, {"Content-Range": f"bytes */{size}"})
+                with open(p, "rb") as f:
+                    f.seek(a); data = f.read(b - a + 1)
+                return self._bytes(data, ctype, 206, {"Content-Range": f"bytes {a}-{b}/{size}", "Accept-Ranges": "bytes"})
+            return self._bytes(p.read_bytes(), ctype, 200, {"Accept-Ranges": "bytes"})
+
+        def _api_get(self, path, q):
+            from . import api
+            sid = q.get("id", "")
+            if path == "/api/overview":
+                return self._json(api.overview(r))
+            if path == "/api/segments":
+                return self._json(api.segments(r))
+            if path == "/api/segment":
+                x = api.segment(r, sid)
+                return self._json(x if x else {"error": "no such segment"}, 200 if x else 404)
+            if path == "/api/align":
+                running = any(j.get("status") == "running" for j in JOBS.values())
+                return self._json(api.align(r, sid, LOCK, running))
+            if path == "/api/audio":
+                p = api.audio_file(r, sid, q.get("v", "dataset"))
+                return self._file(p, "audio/wav") if p else self.send_error(404)
+            if path == "/api/trust":
+                return self._json(api.trust(r))
+            if path == "/api/training":
+                return self._json(api.training(r))
+            if path == "/api/privacy":
+                return self._json(api.privacy(r))
+            if path == "/api/exports":
+                return self._json(api.exports(r))
+            if path == "/api/batches":
+                return self._json(api.batches(r))
+            if path == "/api/decisions":
+                return self._json(api.decisions(r))
+            self.send_error(404)
+
         def do_GET(self):
+            if self._foreign():
+                return self.send_error(403)
             path, q = self._q()
-            if path in ("/", "/index.html"):
-                b = (WEB / "ingest.html").read_bytes()
-                self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
+            if path.startswith("/api/"):
+                return self._api_get(path, q)
+            if path in ("/", "/index.html", "/console"):
+                self.send_response(302); self.send_header("Location", "/console/"); self.send_header("Content-Length", "0")
+                return self.end_headers()
+            if path.startswith("/console/"):
+                rel = [x for x in unquote(path[len("/console/"):]).split("/") if x not in ("", ".", "..")]
+                p = CONSOLE.joinpath(*rel) if rel else CONSOLE / "index.html"
+                if p.is_file() and str(p.resolve()).startswith(str(CONSOLE.resolve())):
+                    return self._bytes(p.read_bytes(), TYPES.get(p.suffix, "application/octet-stream"),
+                                       extra={"Cache-Control": "no-cache"})
+                return self.send_error(404)
+            if path == "/upload-page":
+                return self._bytes((WEB / "ingest.html").read_bytes(), TYPES[".html"])
             if path == "/job":
                 j = JOBS.get(q.get("id", ""))
                 return self._json(j if j else {"error": "no such job"}, 200 if j else 404)
@@ -86,6 +168,8 @@ def make_handler(r: Run):
             self.send_error(404)
 
         def do_PUT(self):
+            if self._foreign():
+                return self.send_error(403)
             path, q = self._q()
             up, name = q.get("up", ""), unquote(q.get("name", ""))
             if path != "/upload" or not re.fullmatch(r"[a-f0-9]{12}", up) or not name:
@@ -109,8 +193,35 @@ def make_handler(r: Run):
                     f.write(chunk); left -= len(chunk)
             self._json({"ok": True, "bytes": n})
 
+        def _body(self) -> dict:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > 1 << 20:
+                return {}
+            try:
+                return json.loads(self.rfile.read(n))
+            except ValueError:
+                return {}
+
         def do_POST(self):
+            # JSON only: a cross-site form or no-cors fetch cannot send it without a CORS preflight, which this refuses
+            if self._foreign() or not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self.send_error(403)
             path, q = self._q()
+            if path == "/api/decide":
+                from . import api
+                b = self._body()
+                if not isinstance(b.get("id"), str) or api.segment(r, b["id"]) is None:
+                    return self._json({"error": "no such segment"}, 404)
+                text = b.get("text")
+                return self._json(api.decide(r, b["id"], b.get("decision"), text if isinstance(text, str) else None))
+            if path == "/api/apply":
+                from . import api
+                if not LOCK.acquire(blocking=False):
+                    return self._json({"error": "An ingest is running; apply the decisions when it finishes."}, 409)
+                try:
+                    return self._json(api.apply_decisions(r))
+                finally:
+                    LOCK.release()
             up = q.get("up", "")
             if path != "/ingest" or not re.fullmatch(r"[a-f0-9]{12}", up) or not (up_root / up).exists():
                 return self.send_error(400)

@@ -99,7 +99,7 @@ $("#go").onclick = async () => {
     const r = await fetch(`/upload?up=${up}&name=${name}`, {method: "PUT", body: f});
     if (!r.ok) { $("#state").textContent = `upload failed (${r.status}) on ${f.name}`; $("#go").disabled = false; return; }
   }
-  const r = await fetch(`/ingest?up=${up}&language=${$("#lang").value}`, {method: "POST"});
+  const r = await fetch(`/ingest?up=${up}&language=${$("#lang").value}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
   const j = await r.json();
   if (!r.ok) { $("#state").textContent = j.error || "could not start"; $("#go").disabled = false; return; }
   poll(j.job);

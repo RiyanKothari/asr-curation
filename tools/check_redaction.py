@@ -16,9 +16,8 @@ import soundfile as sf
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from curate.gnani import Prisma, load_env  # noqa: E402
-from curate.redact import MASK, _words, digit_words  # noqa: E402
-
-PRISMA = {"hi": "hi-IN", "kn": "kn-IN", "bn": "bn-IN", "ta": "ta-IN"}
+from curate.lid import PRISMA  # noqa: E402
+from curate.redact import MASK, _token, _words, digit_words  # noqa: E402
 
 
 def main(run_dir: str, truth_path: str) -> None:
@@ -39,9 +38,9 @@ def main(run_dir: str, truth_path: str) -> None:
             if x.get("audio_redacted_path"):
                 a, _ = sf.read(run / x["audio_redacted_path"], dtype="float32")
                 heard = (prisma.transcribe(a, 16000, PRISMA[t["lang"]]).get("transcript") or "").strip()
-                digits = digit_words(t["lang"])
-                said = [w for w in _words(t["number"] or "") if w in digits]
-                leaked = [w for w in _words(heard) if w in digits and w in said]
+                # the sentences hold no other number, so any number word still heard is the identifier leaking
+                dw = digit_words(t["lang"])
+                leaked = [w for w in _words(heard) if _token(w, t["lang"], dw) is not None]
                 entry |= {"prisma_on_redacted_audio": heard, "digits_still_heard": leaked}
             entry["ok"] = (masked and entry["audio_cut"] and not entry.get("digits_still_heard")) if t["kind"] == "id" \
                 else (not masked and not entry["audio_cut"])
