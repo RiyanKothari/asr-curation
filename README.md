@@ -14,8 +14,10 @@ key. The results are produced by the run itself (`runs/<name>/REPORT.md`).
 
 **New in v2: [docs/V2.md](docs/V2.md).** `curate ingest` takes any outside audio or video with whatever transcripts
 come with it, and checks those transcripts against the audio instead of trusting them. On two known-answer uploads,
-all 26 wrong transcripts were flagged and all 10 correct ones verified. `curate serve` does the same from a local
-upload page. `curate train` trains MMS on curated and uncurated selections, to measure whether the curation helped.
+all 26 wrong transcripts were flagged and all 10 correct ones verified (the second set was unseen until the rules were
+final). `curate serve` does the same from a local upload page. `curate train` trains MMS on curated and uncurated
+selections and measures whether the curation helped. On an hour of Kannada it did not, measurably: more audio beat
+purer labels. The recommendation that follows (train on accept + review, drop rejects) is in the doc.
 
 ---
 

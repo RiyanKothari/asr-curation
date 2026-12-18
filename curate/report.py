@@ -184,27 +184,35 @@ def build(r: Run) -> str:
                     f"(CER {sup['machine_cer_of_accepted']}): precision measured against the supplied references.")
         add("")
 
-    tr = sorted(r.path("train").glob("*/results.json")) if r.path("train").exists() else []
+    tr = sorted(r.path("train").glob("*/results*.json")) if r.path("train").exists() else []
     if tr:
         add("## 7. Does the curation train a better model?\n")
-        add("MMS-1b-all's adapters and output layer fine-tuned on different selections of this dataset, same steps and "
-            "seed; scored on one whole held-out conversation per language (accepted labels) and on gold audio with "
-            "known text. CER, lower is better; the interval is a paired bootstrap of the difference.\n")
-        add("| language | held out | train min (curated / random / all) | base | curated | random | all |\n|---|---|---|---|---|---|---|")
+        add("MMS-1b-all fine-tuned on different selections of this dataset (same steps, seed and settings, fixed in "
+            "advance), scored on one whole held-out conversation (its accepted labels) and on gold audio with known "
+            "text. CER, lower is better. *adapters*: MMS's adapters + output layer; *top4*: also every weight of the top "
+            "4 layers. *noise*: a share of the training labels corrupted with the self-test's error kinds, then each "
+            "corrupted label scored by the pipeline.\n")
         notes = []
         for f in tr:
             res = json.loads(f.read_text())
-            c, z = res["cer"], res["sizes"]
+            conds = list(res["cer"])
+            title = f"{res['lang']}, {res['mode']}" + (f", {int(res['noise'] * 100)}% labels corrupted" if res.get("noise") else "")
+            add(f"**{title}** (held out: {res['heldout_file']}; {res['steps']} steps)\n")
+            if res.get("planted"):
+                pl = res["planted"]
+                add(f"Corrupted {pl['corrupted']} labels: the pipeline rejected {pl['caught_reject']}, sent "
+                    f"{pl['caught_review']} to review, accepted {pl['corrupted'] - pl['caught_reject'] - pl['caught_review']}.\n")
+            add("| eval | " + " | ".join(conds) + " |\n|---" * 1 + "|---" * len(conds) + "|")
             for e in ("heldout", "gold"):
-                if e not in c.get("base", {}):
-                    continue
-                cell = lambda k: f"{c[k][e]:.3f}" if k in c and e in c[k] else "-"
-                add(f"| {res['lang']} ({e}, n={res['eval_sizes'][e]}) | {res['heldout_file'] if e == 'heldout' else 'known text'} | "
-                    f"{z['curated']['minutes']} / {z['random']['minutes']} / {z['all']['minutes']} | {cell('base')} | "
-                    f"**{cell('curated')}** | {cell('random')} | {cell('all')} |")
+                if e in res["cer"].get("base", {}):
+                    add(f"| {e} (n={res['eval_sizes'][e]}) | " + " | ".join(
+                        f"{res['cer'][c][e]:.4f}" if e in res["cer"][c] else "-" for c in conds) + " |")
+            sizes = res.get("sizes", {})
+            add("\nTraining minutes: " + ", ".join(f"{c} {v['minutes']}" for c, v in sizes.items()) + "\n")
             for k, v in res.get("compare", {}).items():
-                notes.append(f"{res['lang']} {k}: {v['diff']:+.4f} [{v['ci95'][0]:+.4f}, {v['ci95'][1]:+.4f}]")
-        add("\nDifferences (curated minus other; negative = curated better; an interval spanning 0 is not a result):\n")
+                sig = "" if v["ci95"][0] <= 0 <= v["ci95"][1] else " **(interval excludes 0)**"
+                notes.append(f"{title}: {k} {v['diff']:+.4f} [{v['ci95'][0]:+.4f}, {v['ci95'][1]:+.4f}]{sig}")
+        add("Differences (first minus second; negative = first is better):\n")
         add("\n".join(f"- {n}" for n in notes) + "\n")
     return "\n".join(L) + "\n"
 
