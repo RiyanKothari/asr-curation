@@ -12,7 +12,6 @@ Utterances are cut at pauses, kept between min_seg_s and max_seg_s, and never cr
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import numpy as np
 import soundfile as sf

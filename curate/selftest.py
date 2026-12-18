@@ -33,7 +33,7 @@ from .channel.sim import PRESETS, apply_channel
 from .channel._audio import resample
 from .common import ROOT, Run, read_jsonl, write_jsonl
 from .gnani import Prisma, Timbre, load_env
-from .score import features, score_row
+from .score import score_row
 from .text import NUMBER_UNITS, cer
 
 KINDS = ["truncate", "drop_middle", "swap_words", "hallucinated_tail", "repetition_loop", "change_number",
@@ -239,10 +239,20 @@ def run(r: Run) -> list[dict]:
     # known-answer sentences, so results compare across pipeline versions. Delete the file to draw a new exam.
     fp = r.path("selftest_frozen.json")
     frozen = json.loads(fp.read_text(encoding="utf-8")) if fp.exists() else {}
+    # a small run has too few accepted sentences to build its own known-answer exam: it can borrow a larger run's
+    # (selftest.exam_from: path to that run's selftest_frozen.json). Planted canaries stay this run's own: they need
+    # this run's audio.
+    borrowed = r.cfg.get("selftest", {}).get("exam_from")
+    if not frozen.get("known_answer") and borrowed:
+        bp2 = (r.config_path.parent / borrowed).resolve()
+        frozen_ka = json.loads(bp2.read_text(encoding="utf-8")).get("known_answer") if bp2.exists() else None
+        if frozen_ka:
+            frozen = frozen | {"known_answer": frozen_ka}
+            print(f"selftest: known-answer exam borrowed from {bp2} ({len(frozen_ka)} sentences)")
     chosen = frozen.get("known_answer") or pick_known_texts(rows, rng)
     can = canaries(r, rows, prisma, rng, frozen.get("canaries"))
     ka = known_answer(r, rows, prisma, rng, chosen)
-    if not frozen:
+    if not fp.exists():
         fp.write_text(json.dumps({"canaries": [{k: c[k] for k in ("segment_id", "kind", "original", "planted")} for c in can],
                                   "known_answer": chosen}, ensure_ascii=False, indent=0), encoding="utf-8")
     # real speech with a human reference (FLEURS matches): the most trustworthy labels we have

@@ -9,7 +9,13 @@ from pathlib import Path
 import numpy as np
 
 from .common import Run, read_jsonl
-from .text import cer
+
+
+def fh(h: float) -> str:
+    """Hours as people say them: 2.31 h, 14 min, 42 s (a small run must not read as 0.00 h)."""
+    if h >= 0.1:
+        return f"{h:.2f} h"
+    return f"{h * 60:.0f} min" if h * 60 >= 1 else f"{h * 3600:.0f} s"
 
 
 def pct(a, b):
@@ -29,7 +35,7 @@ def build(r: Run) -> str:
     add(f"Pipeline {r.cfg['version']} · config `{r.config_hash}` · code `{man[0]['code_rev'] if man else '?'}`\n")
 
     add("## 1. Input\n")
-    add(f"- **{len(probe)} files, {sum(p['duration_s'] for p in probe) / 3600:.2f} h.** Routes: "
+    add(f"- **{len(probe)} files, {fh(sum(p['duration_s'] for p in probe) / 3600)}.** Routes: "
         + ", ".join(f"{k} {v}" for k, v in Counter(p["route"] for p in probe).most_common()))
     sr = Counter(f"{p['sample_rate'] // 1000 if p['sample_rate'] % 1000 == 0 else p['sample_rate'] / 1000:g} kHz/{p['channels']}ch/{p['subtype']}" for p in probe)
     add("- Formats: " + ", ".join(f"{k} ×{v}" for k, v in sr.most_common()))
@@ -41,7 +47,7 @@ def build(r: Run) -> str:
 
     add("## 2. Output\n")
     tiers = {t: [x for x in man if x["tier"] == t] for t in ("accept", "review", "reject")}
-    add(f"**{len(man)} segments, {H(man):.2f} h of speech.**\n")
+    add(f"**{len(man)} segments, {fh(H(man))} of speech.**\n")
     add("| tier | segments | hours | share of hours |\n|---|---|---|---|")
     for t, v in tiers.items():
         add(f"| {t} | {len(v)} | {H(v):.2f} | {pct(H(v), H(man))} |")
@@ -62,10 +68,10 @@ def build(r: Run) -> str:
     for (t, k), v in sorted(why.items(), key=lambda kv: -len(kv[1]))[:16]:
         add(f"| {t}: {k} | {len(v)} | {H(v):.2f} |")
     rh = H(tiers["review"])
-    add(f"\nReview budget: {rh:.2f} h of audio in the queue, about {rh * 3.5:.1f} reviewer-hours at 3.5 minutes per minute of "
+    add(f"\nReview budget: {fh(rh)} of audio in the queue, about {fh(rh * 3.5)} of reviewer time at 3.5 minutes per minute of "
         "audio (an estimate). The queue is sorted by value, so any smaller budget does the most useful part first.")
     sp = Counter(x["split"] for x in tiers["accept"])
-    add(f"\nAccepted data splits (no recording, speaker or sentence on two sides): "
+    add("\nAccepted data splits (no recording, speaker or sentence on two sides): "
         + ", ".join(f"{k} {v}" for k, v in sp.most_common()))
     dup = sum(1 for x in man if x.get("duplicate_of"))
     add(f"Duplicate audio removed: {dup}.\n")
@@ -87,7 +93,7 @@ def build(r: Run) -> str:
     bm = [x for x in man if x.get("benchmark_match")]
     add("## 3. Benchmark sentences found (FLEURS dev/test)\n")
     if bm:
-        add(f"**{len(bm)} segments ({H(bm):.2f} h) are FLEURS dev/test sentences.** They are held out of training: "
+        add(f"**{len(bm)} segments ({fh(H(bm))}) are FLEURS dev/test sentences.** They are held out of training: "
             "training on them would inflate the model's FLEURS score.\n")
         add("Their human-written references make a real-speech answer key:\n")
         c = [x["benchmark_match"]["prisma_cer_vs_reference"] for x in bm]
@@ -107,6 +113,10 @@ def build(r: Run) -> str:
         add("## 4. Self-test\n")
         add(f"### Planted bad transcripts: **{c['caught']} of {c['planted']} caught** ({pct(c['caught'], c['planted'])})\n")
         add("A transcript counts as caught if it is no longer auto-accepted.\n")
+        if c["planted"] < 50:
+            add(f"**Too few to measure.** Only {c['planted']} planted, because this run has few accepted segments to "
+                "corrupt. Planted errors need this run's own audio, so they grow with the run. For the known-answer "
+                "exam below, set `selftest.exam_from` to a larger run's `selftest_frozen.json`.\n")
         add("| kind | caught | planted |\n|---|---|---|")
         for kind, v in c["by_kind"].items():
             add(f"| {kind.replace('_', ' ')} | {v['caught']} | {v['planted']} |")
@@ -128,7 +138,10 @@ def build(r: Run) -> str:
         add("| channel | clips | true CER | accepted |\n|---|---|---|---|")
         for p, v in k["by_profile"].items():
             add(f"| {p} | {v['n']} | {v['true_cer']} | {v['accepted']} |")
-        add("\nAbout 28 clips per condition: differences of a few points between conditions are within noise.")
+        per = round(k["items"] / max(1, len(k["by_profile"])))
+        add(f"\nAbout {per} clip{'s' if per != 1 else ''} per condition: "
+            + ("differences of a few points between conditions are within noise." if per >= 20 else
+               "far too few to compare conditions; read this table as a smoke test only."))
         cal = st.get("calibration") or {}
         if cal:
             add(f"\n### Calibrated P(usable)\n\nLogistic model on {cal['n']} labelled examples ({cal['positives']} good), "
@@ -146,16 +159,16 @@ def build(r: Run) -> str:
         for s in ("probe", "segment", "lid", "asr", "score", "bench", "selftest", "export"):
             if s in tp:
                 v = tp[s]
-                add(f"| {s} | {v['seconds']:.0f} s | {v['audio_hours']:.2f} h | {v['x_realtime'] or '-'} |")
+                add(f"| {s} | {v['seconds']:.0f} s | {fh(v['audio_hours'])} | {v['x_realtime'] or '-'} |")
         core = [s for s in ("probe", "segment", "lid", "asr") if s in tp]
         if core:
             raw_h = sum(p["duration_s"] for p in probe) / 3600
             secs = sum(tp[s]["seconds"] for s in core)
             per_1000 = secs / 3600 / max(raw_h, 1e-9) * 1000
             add(f"\n**Projection (measured, linear):** the compute-heavy stages ({', '.join(core)}) took {secs / 60:.0f} min "
-                f"for {raw_h:.2f} h of raw audio on this one laptop GPU, i.e. **{per_1000:.0f} GPU-hours per 1,000 hours** "
+                f"for {fh(raw_h)} of raw audio on this one laptop GPU, i.e. **{per_1000:.0f} GPU-hours per 1,000 hours** "
                 f"of audio. Files are independent, so `--shard i/N` divides wall time by N machines with no coordination; "
-                f"Prisma is called once per segment of speech ({H(man):.2f} h of speech from {raw_h:.2f} h of audio here). "
+                f"Prisma is called once per segment of speech ({fh(H(man))} of speech from {fh(raw_h)} of audio here). "
                 f"A data-centre GPU running plain fp16 avoids this card's fp16 penalty (section: engineering notes).")
         add("")
 
@@ -168,12 +181,12 @@ def build(r: Run) -> str:
             f"{sum(1 for x in red if x.get('tier_reason') == 'pii_not_locatable_in_audio')} could not be located in the "
             f"audio and were rejected.")
         q = [x for x in man if x.get("mos_ovr") is not None]
-        add(f"- **DNSMOS (P.835) per segment**, mean OVRL by tier: " + ", ".join(
+        add("- **DNSMOS (P.835) per segment**, mean OVRL by tier: " + ", ".join(
             f"{t} {np.mean([x['mos_ovr'] for x in q if x['tier'] == t]):.2f}" for t in ("accept", "review", "reject")
             if any(x["tier"] == t for x in q)) + ".")
         tg = [x for x in man if x.get("tts_grade")]
         add(f"- **Speech-generation grade** (accepted, OVRL ≥ 3.0, ≥ 7 kHz real bandwidth, one clear speaker, no "
-            f"clipping, 1.5–20 s, nothing cut): **{H(tg):.2f} h in {len(tg)} segments**, "
+            f"clipping, 1.5–20 s, nothing cut): **{fh(H(tg))} in {len(tg)} segments**, "
             f"{len({x['speaker_id'] for x in tg})} speakers; by language: " + ", ".join(
             f"{l} {H([x for x in tg if x['language'] == l]) * 60:.0f} min" for l in sorted({x['language'] for x in tg})) +
             ". Manifests: `tts_<lang>.jsonl`.\n")

@@ -188,7 +188,7 @@ def apply_decisions(r: Run) -> dict:
     if not d:
         return {"applied": 0, "labels_kept": None}
     res = apply(r, d)
-    done = r.path(f"console_decisions.applied.json")
+    done = r.path("console_decisions.applied.json")
     old = _load(done, "json") or {}
     done.write_text(json.dumps(old | d, ensure_ascii=False, indent=1), encoding="utf-8")
     decide_all_clear(r)

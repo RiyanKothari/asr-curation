@@ -156,7 +156,7 @@ def write_card(r: Run, rows: list[dict], out_dir) -> None:
         "## Input", "",
         f"- {len(probes)} files, {sum(p['duration_s'] for p in probes) / 3600:.2f} h; routes: "
         + ", ".join(f"{k} {v}" for k, v in Counter(p["route"] for p in probes).items()),
-        f"- Flags found: " + ", ".join(f"{k} x{v}" for k, v in Counter(f.split('_ch')[0].split('_in_')[0] for p in probes for f in p["flags"]).most_common()),
+        "- Flags found: " + ", ".join(f"{k} x{v}" for k, v in Counter(f.split('_ch')[0].split('_in_')[0] for p in probes for f in p["flags"]).most_common()),
         "", "## Output", "",
         "| tier | segments | hours |", "|---|---|---|",
         *[f"| {t} | {len(v)} | {hours(v):.2f} |" for t, v in tiers.items()],

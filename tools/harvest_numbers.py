@@ -79,7 +79,7 @@ def main() -> None:
         fwd, odd1 = reading(tts, stt, code, False)
         rev, odd2 = reading(tts, stt, code, True)
         conflicts, table, agreed = odd1 + odd2, {}, 0
-        single = lambda n: read(tts, stt, [n], code)
+        single = lambda n, code=code: read(tts, stt, [n], code)
         for w in sorted(set(fwd) | set(rev)):
             ns = fwd.get(w, set()) | rev.get(w, set())
             if len(ns) == 1:
