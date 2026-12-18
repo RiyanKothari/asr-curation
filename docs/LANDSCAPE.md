@@ -49,3 +49,12 @@ reports on Gnani's Feb 2026 launches; DPDP Rules 2025 coverage (DLA Piper, Calle
 | **Perceptual quality per clip** | NeMo Curator (UTMOS / SIGMOS), Emilia (DNSMOS) | Vachana TTS and Inya VoiceOS learn to *speak* from the same audio. Clean, single-speaker, high-MOS clips are TTS-grade; noisy ones are still fine for ASR. One pass should yield both | `quality` stage: SCOREQ no-reference MOS (telephony-aware), plus a `tts_grade` flag |
 | **Choosing what humans label next** | Active-learning research (uncertainty × diversity × target domain) | Review budget is the cost line. A minute of review should go where it changes the dataset most, not to the 100th clip of the same speaker | review queue ranked by uncertainty × speaker/language novelty, with redundant clips of one speaker spread out |
 | **Bucketed training input** | Lhotse / NeMo | Gnani's trainers stream tarred, duration-bucketed data | NeMo tarred manifests with duration buckets and a Lhotse-readable layout |
+
+## Verified
+
+| Feature | How it was checked | Result |
+|---|---|---|
+| Redaction (`redact`) | `tools/make_pii_demo.py`: 4 languages × (a dictated identifier, a stated amount), Timbre speech through a phone line; `tools/check_redaction.py` sends each **redacted** clip back to Prisma | 8/8: all identifiers masked and cut, Prisma no longer hears a single digit of them ("मेरा खाता नंबर है"); all amounts untouched |
+| Quality (`quality`) | DNSMOS reproduced from Microsoft's reference script (same windows, hops, calibration); a unit test checks that added noise lowers the background score | see the sample run, report section 5b |
+| Review diversity | unit test: a speaker's 2nd and 3rd doubtful clips rank below another speaker's 1st | passes |
+| NeMo tarred buckets | unit test: clips land in the right duration bucket and every manifest line names a file inside its tar | passes |

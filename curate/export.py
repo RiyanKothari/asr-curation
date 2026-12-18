@@ -19,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 
 from .common import Run, read_jsonl, write_jsonl
-from .training import assign_splits, find_duplicates, sampling_weights, text_norm, write_shards
+from .training import assign_splits, find_duplicates, sampling_weights, text_norm, write_nemo_tarred, write_shards
 
 FIELDS = [  # the metadata kept per segment (question 7), in reading order
     "segment_id", "audio_filepath", "duration_s", "sample_rate", "text", "language", "language_conf", "lid_source",
@@ -33,7 +33,7 @@ FIELDS = [  # the metadata kept per segment (question 7), in reading order
     # outside transcripts (curate ingest): what was supplied, whether the audio supports it, and what it says of Prisma
     "label_source", "tier_machine", "supplied_text", "supplied_text_ok", "supplied_issues", "supplied_fit",
     "prisma_cer_vs_supplied", "supplied_language", "supplied_source", "ingest_batch", "language_check", "lid_before_supplied",
-    "pii_runs", "pii_spans_s", "pii_audio_redacted",
+    "pii_runs", "pii_spans_s", "pii_audio_redacted", "mos_sig", "mos_bak", "mos_ovr", "tts_grade",
 ]
 
 
@@ -70,7 +70,7 @@ def finalize(r: Run, final: list[dict], out_dir: Path) -> None:
 
     Shared by export and apply-review, so a human decision lands in exactly the same files, the same way.
     """
-    for pat in ("train_*.jsonl", "dev_*.jsonl", "test_*.jsonl", "shards/*.tar"):
+    for pat in ("train_*.jsonl", "dev_*.jsonl", "test_*.jsonl", "tts_*.jsonl", "shards/*.tar"):
         for old in out_dir.glob(pat):              # outputs of the previous finalize: stale files must not survive
             old.unlink()
     usable = [x for x in final if x["tier"] == "accept"]
@@ -79,6 +79,7 @@ def finalize(r: Run, final: list[dict], out_dir: Path) -> None:
     for x in final:
         x["split"] = splits.get(x["segment_id"])
         x["sample_weight"] = weights.get(x["segment_id"])
+        x["tts_grade"] = bool(x.get("tts_grade")) and x["tier"] == "accept"   # after benchmark / duplicate / review moves
     write_jsonl(out_dir / "manifest.jsonl", final)
     shards = write_shards([x for x in final if x["tier"] == "accept"], out_dir, out_dir / "shards")
     print(f"export: {sum(1 for x in final if x.get('duplicate_of'))} duplicates, splits {Counter(splits.values())}, {shards} shard(s)")
@@ -95,6 +96,18 @@ def finalize(r: Run, final: list[dict], out_dir: Path) -> None:
                                                     "weight": x["sample_weight"]})
     for (split, lang), items in by.items():
         write_jsonl(out_dir / f"{split}_{lang}.jsonl", items)     # NeMo/ESPnet manifest shape
+    tarred = write_nemo_tarred([x for x in final if x["tier"] == "accept" and x["split"] == "train"], out_dir,
+                               out_dir / "nemo_tarred")
+    tts = defaultdict(list)                        # speech-generation grade: clean, wideband, one clear speaker
+    for x in final:
+        if x["tts_grade"]:
+            tts[x["language"]].append({"audio_filepath": x["audio_filepath"], "duration": x["duration_s"],
+                                       "text": x["text"], "speaker": x["speaker_id"], "lang": x["language"],
+                                       "mos_ovr": x["mos_ovr"], "mos_sig": x["mos_sig"], "mos_bak": x["mos_bak"]})
+    for lang, items in tts.items():
+        write_jsonl(out_dir / f"tts_{lang}.jsonl", items)
+    print(f"export: nemo tarred {sum(tarred.values())} clips in {len(tarred)} buckets; tts-grade "
+          f"{sum(len(v) for v in tts.values())} clips")
     queue = sorted([x for x in final if x["tier"] == "review"], key=lambda x: -(x["review_priority"] or 0))
     with open(out_dir / "review_queue.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)

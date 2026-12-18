@@ -18,6 +18,10 @@ all 26 wrong transcripts were flagged and all 10 correct ones verified (the seco
 final). `curate serve` does the same from a local upload page. `curate train` trains MMS on curated and uncurated
 selections and measures whether the curation helped. On an hour of Kannada it did not, measurably: more audio beat
 purer labels. The recommendation that follows (train on accept + review, drop rejects) is in the doc.
+Also new: personal numbers are cut from the text **and the audio** (8/8 on known-answer calls; Prisma no longer hears
+them). A DNSMOS speech-quality score marks clips fit for TTS / voice-to-voice training (1.83 h of the sample). Training
+data is also exported as duration-bucketed NeMo tarred shards. How this compares with NeMo Curator, Emilia, AI4Bharat
+and the data vendors: [docs/LANDSCAPE.md](docs/LANDSCAPE.md).
 
 ---
 
@@ -54,6 +58,8 @@ flowchart LR
 | 4–6 | `score` | **Q4, Q5, Q6** | Signals become named issues, issues become tiers under a fixed precedence. A calibrated model turns the signals into P(usable). |
 | — | `bench` | (training hygiene) | Matches every transcript against FLEURS dev/test sentences. Matches are kept out of training, and their human references become a real-speech answer key. |
 | — | `selftest` | **evidence** | Planted bad transcripts, known-answer audio through simulated phone lines, calibration. |
+| 4b | `quality` | (v2) | DNSMOS speech-quality score per segment; `tts_grade` for clean, wideband, single-speaker accepted clips. |
+| 6b | `redact` | (v2) | Spoken digit runs (account, card, ID, OTP, phone) masked in the text and silenced in the audio at forced-alignment word times. |
 | — | `ingest` / `serve` | (v2) | Any outside audio or video (and its transcripts) joins the dataset: copies skipped, new files run like a shard, global stages rerun. |
 | — | `train` | (v2) | Fine-tunes MMS on curated vs uncurated selections and compares them on a held-out conversation and gold audio. |
 | 7 | `export` | **Q7** | Audio and manifests. Leak-free train/dev/test splits, duplicates removed, sampling weights, NeMo-style manifests, Parquet, WebDataset shards, a review queue and a review tool. |

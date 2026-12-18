@@ -170,6 +170,7 @@ def run(r: Run) -> list[dict]:
         p = out_dir / f"{x['segment_id']}.wav"
         sf.write(p, y, 16000, subtype="PCM_16")
         x |= {"audio_redacted_path": str(p.relative_to(r.work)).replace("\\", "/"), "pii_audio_redacted": True,
+              "tts_grade": False,                    # a clip with a hole cut in it is no model for speech
               "pii_spans_s": [[round(s0, 2), round(s1, 2)] for s0, s1 in spans]}
         n_audio += 1
     write_jsonl(r.path("04_scored.jsonl"), rows)

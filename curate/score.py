@@ -175,6 +175,15 @@ def review_priority(rows: list[dict]) -> None:
         uncertainty = 1 - abs(r["quality"] - 0.5) * 2
         rarity = min(3.0, (total / len(hours)) / max(hours[r["language"]], 1))
         r["review_priority"] = round((0.4 + uncertainty) * (0.5 + rarity) * (1.5 if r["signals"]["numbers"] else 1.0), 3)
+    # diversity: the 10th doubtful clip of one speaker teaches less than the 1st of another, so each speaker's clips
+    # are discounted in order of value (1, 1/1.3, 1/1.6, ...): review time spreads across voices, as in active learning
+    by_spk = defaultdict(list)
+    for r in rows:
+        if r.get("review_priority") is not None:
+            by_spk[r.get("speaker_id")].append(r)
+    for clips in by_spk.values():
+        for k, r in enumerate(sorted(clips, key=lambda r: -r["review_priority"])):
+            r["review_priority"] = round(r["review_priority"] / (1 + 0.3 * k), 3)
 
 
 def agreement_baselines(rows: list[dict], min_n: int = 20) -> dict[str, float]:

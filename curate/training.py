@@ -152,3 +152,42 @@ def write_shards(rows: list[dict], root: Path, out: Path, per_shard: int = 500) 
                     tar.addfile(info, io.BytesIO(data))
         n += 1
     return n
+
+
+BUCKETS = (1.0, 4.0, 8.0, 12.0, 20.01)        # seconds: NeMo-style static duration buckets
+
+
+def write_nemo_tarred(rows: list[dict], root: Path, out: Path, per_shard: int = 1000) -> dict:
+    """NeMo tarred ASR data, one set per (language, duration bucket): audio_<k>.tar shards + tarred_audio_manifest.json.
+
+    Batches drawn from one bucket hold clips of similar length, so less padding per batch. Lhotse reads the same
+    layout through its `nemo_tarred` input. The training split only: dev and test stay as plain manifests.
+    Tars are byte-identical on rebuild (fixed order, mtime 0).
+    """
+    import shutil
+    if out.exists():
+        shutil.rmtree(out)
+    counts = {}
+    groups: dict[tuple[str, int], list[dict]] = {}
+    for x in sorted(rows, key=lambda x: x["segment_id"]):
+        b = next((i for i in range(len(BUCKETS) - 1) if BUCKETS[i] <= x["duration_s"] < BUCKETS[i + 1]), None)
+        if b is not None:
+            groups.setdefault((x["language"], b), []).append(x)
+    for (lang, b), items in sorted(groups.items()):
+        d = out / lang / f"bucket{b + 1}_{BUCKETS[b]:g}-{BUCKETS[b + 1]:.0f}s"
+        d.mkdir(parents=True, exist_ok=True)
+        man = []
+        for k in range(0, len(items), per_shard):
+            with tarfile.open(d / f"audio_{k // per_shard}.tar", "w") as tar:
+                for x in items[k: k + per_shard]:
+                    name = f"{x['segment_id']}.wav"
+                    data = (root / x["audio_filepath"]).read_bytes()
+                    info = tarfile.TarInfo(name); info.size = len(data); info.mtime = 0
+                    tar.addfile(info, io.BytesIO(data))
+                    man.append({"audio_filepath": name, "duration": x["duration_s"], "text": x["text_norm"],
+                                "lang": lang, "shard_id": k // per_shard})
+        with open(d / "tarred_audio_manifest.json", "w", encoding="utf-8") as f:
+            for m in man:
+                f.write(json.dumps(m, ensure_ascii=False) + "\n")
+        counts[f"{lang}/{d.name}"] = len(man)
+    return counts

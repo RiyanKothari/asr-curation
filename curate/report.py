@@ -159,6 +159,25 @@ def build(r: Run) -> str:
                 f"A data-centre GPU running plain fp16 avoids this card's fp16 penalty (section: engineering notes).")
         add("")
 
+    if any("mos_ovr" in x for x in man):
+        add("## 5b. Privacy and speech-generation grade\n")
+        red = [x for x in man if x.get("pii_runs")]
+        add(f"- **Personal numbers:** {len(red)} segment(s) held a run of 4+ spoken digits (account, card, ID, OTP or "
+            f"phone shape); {sum(1 for x in red if x.get('pii_audio_redacted'))} were masked in every text field and cut "
+            f"from the audio at forced-alignment word times; "
+            f"{sum(1 for x in red if x.get('tier_reason') == 'pii_not_locatable_in_audio')} could not be located in the "
+            f"audio and were rejected.")
+        q = [x for x in man if x.get("mos_ovr") is not None]
+        add(f"- **DNSMOS (P.835) per segment**, mean OVRL by tier: " + ", ".join(
+            f"{t} {np.mean([x['mos_ovr'] for x in q if x['tier'] == t]):.2f}" for t in ("accept", "review", "reject")
+            if any(x["tier"] == t for x in q)) + ".")
+        tg = [x for x in man if x.get("tts_grade")]
+        add(f"- **Speech-generation grade** (accepted, OVRL ≥ 3.0, ≥ 7 kHz real bandwidth, one clear speaker, no "
+            f"clipping, 1.5–20 s, nothing cut): **{H(tg):.2f} h in {len(tg)} segments**, "
+            f"{len({x['speaker_id'] for x in tg})} speakers; by language: " + ", ".join(
+            f"{l} {H([x for x in tg if x['language'] == l]) * 60:.0f} min" for l in sorted({x['language'] for x in tg})) +
+            ". Manifests: `tts_<lang>.jsonl`.\n")
+
     batches = sorted(r.path("ingest").glob("*/ingest.json")) if r.path("ingest").exists() else []
     sup = st.get("supplied_transcripts")
     if batches or sup:
