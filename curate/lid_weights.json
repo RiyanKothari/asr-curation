@@ -1,0 +1,442 @@
+{
+ "witnesses": [
+  "vox",
+  "prisma_cm"
+ ],
+ "weights": [
+  0.2884,
+  0.0313,
+  0.9549,
+  0.3705
+ ],
+ "langs": [
+  "hi",
+  "kn",
+  "gu",
+  "bn",
+  "ta",
+  "te",
+  "ml",
+  "mr",
+  "pa",
+  "en"
+ ],
+ "prisma_confusion": [
+  [
+   -0.0896,
+   -5.3471,
+   -4.654,
+   -5.3471,
+   -5.3471,
+   -5.3471,
+   -5.3471,
+   -4.654,
+   -3.9608,
+   -3.7377
+  ],
+  [
+   -3.7377,
+   -0.1542,
+   -5.3471,
+   -5.3471,
+   -3.7377,
+   -3.2677,
+   -4.2485,
+   -4.2485,
+   -5.3471,
+   -4.2485
+  ],
+  [
+   -1.624,
+   -4.2389,
+   -0.4031,
+   -3.5458,
+   -3.9512,
+   -3.7281,
+   -5.3375,
+   -4.2389,
+   -3.7281,
+   -5.3375
+  ],
+  [
+   -3.0445,
+   -5.3471,
+   -5.3471,
+   -0.116,
+   -5.3471,
+   -4.654,
+   -4.654,
+   -4.2485,
+   -5.3471,
+   -4.654
+  ],
+  [
+   -3.1731,
+   -4.9077,
+   -6.0064,
+   -4.9077,
+   -0.1065,
+   -5.3132,
+   -3.7038,
+   -5.3132,
+   -6.0064,
+   -5.3132
+  ],
+  [
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -0.1697,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544
+  ],
+  [
+   -3.0204,
+   -4.2244,
+   -4.6299,
+   -4.6299,
+   -3.2436,
+   -4.6299,
+   -0.1813,
+   -5.323,
+   -3.9367,
+   -4.6299
+  ],
+  [
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -0.1697,
+   -4.0544,
+   -4.0544
+  ],
+  [
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -0.1697,
+   -4.0544
+  ],
+  [
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -4.0544,
+   -0.1697
+  ]
+ ],
+ "measured": {
+  "n": 1398,
+  "accuracy": {
+   "call 1s": {
+    "n": 250,
+    "today": 0.776,
+    "new": 0.772
+   },
+   "call 1.5s": {
+    "n": 249,
+    "today": 0.876,
+    "new": 0.876
+   },
+   "call 2s": {
+    "n": 249,
+    "today": 0.908,
+    "new": 0.908
+   },
+   "call 3s": {
+    "n": 250,
+    "today": 0.96,
+    "new": 0.964
+   },
+   "fleurs 1s": {
+    "n": 100,
+    "today": 0.69,
+    "new": 0.69
+   },
+   "fleurs 1.5s": {
+    "n": 100,
+    "today": 0.91,
+    "new": 0.91
+   },
+   "fleurs 2s": {
+    "n": 100,
+    "today": 0.93,
+    "new": 0.93
+   },
+   "fleurs 3s": {
+    "n": 100,
+    "today": 0.98,
+    "new": 0.98
+   }
+  },
+  "overall": {
+   "today": 0.879,
+   "ear alone": 0.525,
+   "prisma alone": 0.878,
+   "sounds alone": 0.568,
+   "vox alone": 0.682,
+   "words alone": 0.804,
+   "vox+prisma": 0.878,
+   "vox+prisma+words": 0.88,
+   "vox+prisma+ear": 0.878,
+   "vox+prisma+sounds": 0.881,
+   "vox+prisma+words+ear+sounds": 0.881,
+   "vox+prisma_cm": 0.879
+  },
+  "gain": {
+   "mean": 0.0,
+   "ci95": [
+    -0.0034,
+    0.0035
+   ]
+  },
+  "gain_short": {
+   "mean": -0.0014,
+   "ci95": [
+    -0.0078,
+    0.0046
+   ]
+  },
+  "confusions": {
+   "today": {
+    "gu->hi": 40,
+    "ta->hi": 15,
+    "bn->hi": 9,
+    "ta->ml": 9,
+    "ml->hi": 9,
+    "kn->te": 7,
+    "ml->ta": 7,
+    "kn->hi": 6,
+    "gu->bn": 5,
+    "gu->te": 4
+   },
+   "vox+prisma_cm": {
+    "gu->hi": 38,
+    "ta->hi": 15,
+    "ta->ml": 9,
+    "bn->hi": 8,
+    "ml->hi": 8,
+    "kn->te": 7,
+    "ml->ta": 6,
+    "gu->bn": 5,
+    "kn->hi": 5,
+    "gu->te": 4
+   }
+  },
+  "tamil_malayalam": {
+   "today": {
+    "accuracy": 0.877,
+    "ta->ml": 7,
+    "ml->ta": 7
+   },
+   "vox+prisma_cm": {
+    "accuracy": 0.877,
+    "ta->ml": 7,
+    "ml->ta": 6
+   }
+  },
+  "calibration": {
+   "1s": {
+    "before accuracy": 0.751,
+    "before confidence": 0.914,
+    "before ece": 0.171,
+    "after accuracy": 0.749,
+    "after confidence": 0.784,
+    "after ece": 0.054
+   },
+   "1.5s": {
+    "before accuracy": 0.885,
+    "before confidence": 0.958,
+    "before ece": 0.078,
+    "after accuracy": 0.885,
+    "after confidence": 0.893,
+    "after ece": 0.022
+   },
+   "2s": {
+    "before accuracy": 0.914,
+    "before confidence": 0.965,
+    "before ece": 0.056,
+    "after accuracy": 0.914,
+    "after confidence": 0.932,
+    "after ece": 0.033
+   },
+   "3s": {
+    "before accuracy": 0.966,
+    "before confidence": 0.98,
+    "before ece": 0.016,
+    "after accuracy": 0.969,
+    "after confidence": 0.971,
+    "after ece": 0.008
+   }
+  },
+  "in_conversation": {
+   "call 1s": {
+    "before own": 0.952,
+    "after own": 1.0,
+    "after right or reviewed own": 1.0,
+    "before switched": 0.624,
+    "after switched": 0.036,
+    "after right or reviewed switched": 0.748,
+    "sent_to_review": {
+     "review@0.7 own": 0.067,
+     "review@0.8 own": 0.043,
+     "review@0.9 own": 0.019,
+     "review@0.7 switched": 0.712,
+     "review@0.8 switched": 0.572,
+     "review@0.9 switched": 0.364
+    },
+    "break_even_switch_rate": 0.075,
+    "n": 210
+   },
+   "call 1.5s": {
+    "before own": 0.967,
+    "after own": 1.0,
+    "after right or reviewed own": 1.0,
+    "before switched": 0.739,
+    "after switched": 0.145,
+    "after right or reviewed switched": 0.908,
+    "sent_to_review": {
+     "review@0.7 own": 0.081,
+     "review@0.8 own": 0.052,
+     "review@0.9 own": 0.014,
+     "review@0.7 switched": 0.763,
+     "review@0.8 switched": 0.683,
+     "review@0.9 switched": 0.478
+    },
+    "break_even_switch_rate": 0.053,
+    "n": 210
+   },
+   "call 2s": {
+    "before own": 0.952,
+    "after own": 0.995,
+    "after right or reviewed own": 0.995,
+    "before switched": 0.863,
+    "after switched": 0.193,
+    "after right or reviewed switched": 0.964,
+    "sent_to_review": {
+     "review@0.7 own": 0.062,
+     "review@0.8 own": 0.048,
+     "review@0.9 own": 0.029,
+     "review@0.7 switched": 0.771,
+     "review@0.8 switched": 0.731,
+     "review@0.9 switched": 0.639
+    },
+    "break_even_switch_rate": 0.06,
+    "n": 210
+   },
+   "call 3s": {
+    "before own": 0.981,
+    "after own": 1.0,
+    "after right or reviewed own": 1.0,
+    "before switched": 0.92,
+    "after switched": 0.348,
+    "after right or reviewed switched": 0.98,
+    "sent_to_review": {
+     "review@0.7 own": 0.029,
+     "review@0.8 own": 0.029,
+     "review@0.9 own": 0.024,
+     "review@0.7 switched": 0.632,
+     "review@0.8 switched": 0.624,
+     "review@0.9 switched": 0.584
+    },
+    "break_even_switch_rate": 0.032,
+    "n": 210
+   },
+   "fleurs 1s": {
+    "before own": 0.95,
+    "after own": 0.99,
+    "after right or reviewed own": 0.99,
+    "before switched": 0.35,
+    "after switched": 0.0,
+    "after right or reviewed switched": 0.63,
+    "sent_to_review": {
+     "review@0.7 own": 0.07,
+     "review@0.8 own": 0.04,
+     "review@0.9 own": 0.02,
+     "review@0.7 switched": 0.63,
+     "review@0.8 switched": 0.47,
+     "review@0.9 switched": 0.27
+    },
+    "break_even_switch_rate": 0.103,
+    "n": 100
+   },
+   "fleurs 1.5s": {
+    "before own": 0.97,
+    "after own": 1.0,
+    "after right or reviewed own": 1.0,
+    "before switched": 0.62,
+    "after switched": 0.0,
+    "after right or reviewed switched": 0.94,
+    "sent_to_review": {
+     "review@0.7 own": 0.05,
+     "review@0.8 own": 0.04,
+     "review@0.9 own": 0.03,
+     "review@0.7 switched": 0.94,
+     "review@0.8 switched": 0.87,
+     "review@0.9 switched": 0.65
+    },
+    "break_even_switch_rate": 0.046,
+    "n": 100
+   },
+   "fleurs 2s": {
+    "before own": 0.98,
+    "after own": 1.0,
+    "after right or reviewed own": 1.0,
+    "before switched": 0.85,
+    "after switched": 0.0,
+    "after right or reviewed switched": 0.93,
+    "sent_to_review": {
+     "review@0.7 own": 0.03,
+     "review@0.8 own": 0.02,
+     "review@0.9 own": 0.0,
+     "review@0.7 switched": 0.93,
+     "review@0.8 switched": 0.9,
+     "review@0.9 switched": 0.76
+    },
+    "break_even_switch_rate": 0.023,
+    "n": 100
+   },
+   "fleurs 3s": {
+    "before own": 0.98,
+    "after own": 1.0,
+    "after right or reviewed own": 1.0,
+    "before switched": 0.96,
+    "after switched": 0.02,
+    "after right or reviewed switched": 0.98,
+    "sent_to_review": {
+     "review@0.7 own": 0.02,
+     "review@0.8 own": 0.02,
+     "review@0.9 own": 0.02,
+     "review@0.7 switched": 0.96,
+     "review@0.8 switched": 0.96,
+     "review@0.9 switched": 0.93
+    },
+    "break_even_switch_rate": 0.021,
+    "n": 100
+   }
+  },
+  "switch_rate": {
+   "value": 0.002,
+   "how": "on the sample, 2 of 1,504 turns of 4 s or more, where language ID is reliable, are in another Indian language than their speaker's"
+  }
+ },
+ "how": "tools/lid_bench.py --build --mms --eval; cross-validated by conversation (5 folds)"
+}

@@ -81,6 +81,8 @@ export const WHY = {
   word_not_heard: "One word of the transcript is not heard in the audio.",
   pii_not_locatable_in_audio: "The transcript holds a personal number that could not be located in the audio, so the clip cannot be released.",
   duplicate: "The same audio is already in the dataset.",
+  language_switch: "On its own this turn sounds like another language than the rest of the speaker's conversation, and it is sure of itself. Real switches are rare, so it was kept in the conversation's language and sent to a person to check.",
+  uncertain_language: "Neither the turn nor its conversation settles which language this is.",
 };
 export const why = (r) => WHY[r] || r.replaceAll("_", " ");
 export const reasonLabel = (r) => (r || "").replaceAll("_", " ");

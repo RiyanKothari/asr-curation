@@ -149,7 +149,12 @@ function signals(x) {
     ["Signal to noise", x.snr_db, (v) => `${v.toFixed(0)} dB`, "", (v) => v < 5],
     ["Two voices at once", x.overlap_frac, (v) => fmt.pct(v, 0), "of the clip", (v) => v > 0.3],
     ["Speaker label doubt", x.speaker_ambiguity, (v) => v.toFixed(2), "0 sure, 1 unsure", (v) => v > 0.5],
-    ["Language confidence", x.language_conf, (v) => fmt.pct(v, 0), Object.entries(x.lid_top3 || {}).map(([l, v]) => `${LANG[l] || l} ${fmt.pct(v, 0)}`).join(", "), (v) => v < 0.6],
+    ["Who heard which language", x.lid_witnesses ? x.language : null, (v) => LANG[v] || v,
+      x.lid_witnesses ? Object.entries({ "the voice": "voice", "Prisma": "prisma", "each language's ear": "ear", "the sounds it wrote": "sounds" })
+        .filter(([, k]) => k in x.lid_witnesses).map(([n, k]) => `${n} ${LANG[x.lid_witnesses[k]] || x.lid_witnesses[k] || "no call"}`).join(", ")
+        + (x.lid_prior ? `; the speaker's other turns ${LANG[x.lid_prior] || x.lid_prior}` : "") : "",
+      (v) => Object.values(x.lid_witnesses || {}).some((w) => w && w !== v)],
+    ["Language confidence", x.language_conf,(v) => fmt.pct(v, 0), Object.entries(x.lid_top3 || {}).map(([l, v]) => `${LANG[l] || l} ${fmt.pct(v, 0)}`).join(", "), (v) => v < 0.6],
   ].filter((r) => r[1] != null);
   return el("table.sig", {}, el("tbody", {}, rows.map(([name, v, f, note, off]) =>
     el("tr" + (off(v) ? ".off" : ""), {}, el("td", {}, name, note ? el("div.faint", { style: { fontSize: "12.5px" } }, note) : null), el("td.v", {}, f(v))))));

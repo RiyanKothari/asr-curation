@@ -65,7 +65,22 @@ def audio_lid(rows: list[dict], r: Run, langs: list[str], max_s: float = 20) -> 
     return out
 
 
+def conversation_prior(spk: np.ndarray, langs: list[str], lc: dict) -> np.ndarray:
+    """What the rest of the conversation says before this turn is heard: the speaker's language, except that a turn
+    switches to another Indian language at the measured rate (`switch_rate`: 2 of 1,504 long turns on the sample,
+    where the language is reliable) and to English at `switch_rate_en`."""
+    s, s_en = lc.get("switch_rate", 0.002), lc.get("switch_rate_en", 0.05)
+    reg = np.array([l != "en" for l in langs], float)
+    en = 1.0 - reg
+    return (1 - s - s_en) * spk + s * reg / reg.sum() + (s_en * en if en.any() else 0)
+
+
 def with_priors(rows: list[dict], P: np.ndarray, langs: list[str], lc: dict) -> list[dict]:
+    """Bayes: P(language | this turn, the conversation) ∝ P(language | this turn) × conversation_prior. The turn's own
+    posterior must be calibrated for its length (curate/lidfuse.py), or a confident-sounding one-second guess
+    outvotes a whole conversation (it did: Gujarati callers' short turns went to Hindi on Prisma's word). The
+    speaker's language is taken from their *other* turns of `short_s` or more, never from the turn being decided;
+    with none, the recording's other turns; with none, no prior."""
     dur = np.array([r["duration_s"] for r in rows])
     weight = np.where(dur >= lc["short_s"], dur, 0.0)
     by_spk, by_file = defaultdict(lambda: np.zeros(len(langs))), defaultdict(lambda: np.zeros(len(langs)))
@@ -73,24 +88,27 @@ def with_priors(rows: list[dict], P: np.ndarray, langs: list[str], lc: dict) -> 
         by_spk[r["speaker_id"]] += w * p
         by_file[r["file_id"]] += w * p
     out = []
-    for r, p in zip(rows, P):
-        prior = by_spk[r["speaker_id"]] if by_spk[r["speaker_id"]].sum() > 0 else by_file[r["file_id"]]
-        prior = prior / prior.sum() if prior.sum() > 0 else np.ones(len(langs)) / len(langs)
-        w = lc["prior_weight"] if r["duration_s"] < lc["short_s"] else lc["prior_weight"] * 0.3
-        logpost = np.log(p + 1e-9) + w * np.log(prior + 1e-9)
-        post = np.exp(logpost - logpost.max())
+    for r, p, w in zip(rows, P, weight):
+        own = w * p
+        spk = by_spk[r["speaker_id"]] - own
+        if spk.sum() <= 1e-9:
+            spk = by_file[r["file_id"]] - own
+        if spk.sum() > 1e-9:
+            spk = spk / spk.sum()
+            prior = conversation_prior(spk, langs, lc)
+        else:
+            prior = np.ones(len(langs)) / len(langs)
+        post = p * prior
         post /= post.sum()
-        own, fin, top = int(p.argmax()), int(post.argmax()), int(prior.argmax())
-        conf, source = float(post[fin]), "audio" if own == fin else "speaker_prior"
-        # Calls switch between a regional language and English, rarely between two regional languages. So a segment
-        # leaves its speaker's language only on confident audio evidence, or for English.
-        if fin != top and langs[fin] != "en" and p[fin] < lc["switch_conf"] and prior[top] >= lc["prior_min"]:
-            fin, conf, source = top, float(prior[top]), "speaker_prior"
+        mine, fin, top = int(p.argmax()), int(post.argmax()), int(prior.argmax())
         out.append(r | {
-            "lid_audio": langs[own], "lid_audio_conf": round(float(p[own]), 3),
+            "lid_audio": langs[mine], "lid_audio_conf": round(float(p[mine]), 3),
+            "lid_turn": langs[mine], "lid_turn_conf": round(float(p[mine]), 3),     # the turn alone, before context
             "lid_prior": langs[top], "lid_prior_conf": round(float(prior[top]), 3),
-            "language": langs[fin], "language_conf": round(conf, 3),
-            "lid_source": source,
+            "language": langs[fin], "language_conf": round(float(post[fin]), 3),
+            "lid_source": "audio" if mine == fin else "speaker_prior",
+            # held to the conversation's language against a turn this sure of itself: a person checks (score.py)
+            "lid_held": bool(mine != fin and p[mine] >= lc.get("switch_review", 0.7)),
             "lid_top3": {langs[j]: round(float(post[j]), 3) for j in np.argsort(-post)[:3]},
             "prisma_lang": PRISMA[langs[fin]], "mms_lang": MMS[langs[fin]],
         })
@@ -134,19 +152,124 @@ def fuse(P: np.ndarray, auto: list[dict], langs: list[str], acc: float) -> np.nd
     return F / F.sum(1, keepdims=True)
 
 
+def lidfuse_ready(langs: list[str]) -> bool:
+    from . import lexlid, lidfuse
+    w = lidfuse.load()
+    if not w or not set(langs) <= set(w["langs"]):
+        return False
+    reads_text = bool({"words", "sounds"} & set(w["witnesses"]))      # the sound models need FLEURS text on disk
+    return not reads_text or {l for l in langs if l != "en"} <= set(lexlid.models())
+
+
+def ear(xs: list[np.ndarray], lang: str, batch: int = 16) -> list[tuple[float, str]]:
+    """MMS with one language's adapter over many clips, batched (on a 4 GB card each forward pass lifts every layer
+    to fp32 and back, so one pass per short clip costs more than the audio). Per clip: how sure that language's ear
+    is (mean best-frame log-probability over frames where it hears speech) and its greedy text (no language model)."""
+    from . import asr
+    asr.set_lang(MMS[lang])
+    s = asr.mms()
+    proc, m = s["proc"], s["model"]
+    out: list = [None] * len(xs)
+    order = sorted(range(len(xs)), key=lambda i: len(xs[i]))
+    for b0 in range(0, len(order), batch):
+        idx = order[b0:b0 + batch]
+        enc = proc([xs[i] for i in idx], sampling_rate=16000, return_tensors="pt", padding=True,
+                   return_attention_mask=True)
+        with torch.no_grad():
+            logits = m(enc.input_values.to(s["dev"], torch.float32),
+                       attention_mask=enc.attention_mask.to(s["dev"])).logits.float()
+        lens = m._get_feat_extract_output_lengths(enc.attention_mask.sum(1)).tolist()
+        logp = torch.log_softmax(logits, -1)
+        for j, i in enumerate(idx):
+            lp = logp[j, : int(lens[j])]
+            ids = lp.argmax(-1)
+            sp = ids != proc.tokenizer.pad_token_id
+            out[i] = (round(float(lp.max(-1).values[sp].mean()) if sp.any() else -9.0, 4), proc.decode(ids))
+    return out
+
+
+def listen(rows: list[dict], r: Run, asked: list[list[str]]) -> list[dict]:
+    """Each clip through the ears of its candidate languages (see `ear`). Cached per clip audio."""
+    import hashlib
+    import json as _json
+    cdir = r.path("cache/mms_lid"); cdir.mkdir(parents=True, exist_ok=True)
+    paths, out, todo, audio = [], [], defaultdict(list), {}
+    for i, row in enumerate(rows):
+        raw = (r.work / row["audio_path"]).read_bytes()
+        p = cdir / f"{hashlib.sha256(raw).hexdigest()[:24]}.json"
+        got = _json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"mms_conf": {}, "mms_text": {}}
+        paths.append(p); out.append(got)
+        for l in asked[i]:
+            if l not in got["mms_conf"]:
+                todo[l].append(i)
+    for l, idx in todo.items():
+        for i in idx:
+            if i not in audio:
+                audio[i] = sf.read(r.work / rows[i]["audio_path"], dtype="float32")[0][: 20 * 16000]
+        for i, (c, t) in zip(idx, ear([audio[i] for i in idx], l)):
+            out[i]["mms_conf"][l], out[i]["mms_text"][l] = c, t
+        print(f"lid ear {l}: {len(idx)} clips", flush=True)
+    for p, o in zip(paths, out):
+        p.write_text(_json.dumps(o, ensure_ascii=False), encoding="utf-8")
+    return out
+
+
+def witnesses(rows: list[dict], r: Run, P_raw: np.ndarray, auto: list[dict], P_today: np.ndarray, langs: list[str],
+              lc: dict):
+    """The learned fusion (curate/lidfuse.py): each witness weighed by what it has earned at this clip length, so a
+    one-second turn's posterior says how sure it can be. Witnesses that need MMS passes are asked only for short
+    turns and ones the others leave unsettled. Returns (posterior or None, each witness's vote)."""
+    none = [None] * len(rows)
+    if not lc.get("witnesses", True) or not lidfuse_ready(langs):
+        return None, none
+    from . import lexlid, lidfuse
+    W = lidfuse.load()
+    use = tuple(W["witnesses"]); w = np.array(W["weights"])
+    dur = np.array([x["duration_s"] for x in rows])
+    needs_ears = bool({"ear", "sounds"} & set(use))
+    # MMS ears cost a forward pass per candidate language: only for short turns and ones the others leave unsettled
+    gate = (dur < lc.get("witness_max_s", 3.5)) | (P_today.max(1) < lc.get("witness_conf", 0.9)) if needs_ears \
+        else np.ones(len(rows), bool)
+    idx = np.flatnonzero(gate)
+    post, votes = P_today.copy(), list(none)
+    if not len(idx):
+        return post, votes
+    asked = [lidfuse.candidates(np.log(P_raw[i] + 1e-12), auto[i]["code"], langs) for i in idx]
+    ears = listen([rows[i] for i in idx], r, asked) if needs_ears else [{}] * len(idx)
+    ears = [{"mms_conf": {l: e["mms_conf"][l] for l in a}, "mms_text": {l: e["mms_text"][l] for l in a}} if e else e
+            for e, a in zip(ears, asked)]
+    items = []
+    for i, e in zip(idx, ears):
+        items.append({"vox_logp": np.log(P_raw[i] + 1e-12), "prisma_code": auto[i]["code"],
+                      "lex": lexlid.score(auto[i]["text"], langs)[0] if "words" in use else {}} | e)
+    F = lidfuse.channels(items, langs, use, W.get("prisma_confusion"))
+    post[idx] = lidfuse.posterior(F, dur[idx], w)
+    for n, i in enumerate(idx):
+        v = {"voice": langs[int(P_raw[i].argmax())], "prisma": auto[i]["code"]}
+        for k, name in (("ear", "ear"), ("sounds", "sounds")):
+            if k in use:
+                v[name] = langs[int(F[n, :, use.index(k)].argmax())]
+        votes[i] = v
+    return post, votes
+
+
 def resolve(rows: list[dict], r: Run, prisma=None) -> list[dict]:
     """The whole language decision for a list of segments; used by this stage and by the self-test alike."""
     lc = r.cfg["lid"]
     langs = lc["languages"]
-    P = temper(audio_lid(rows, r, langs), lc.get("voxlingua_temperature", 1.0))
+    P_raw = audio_lid(rows, r, langs)
+    P = temper(P_raw, lc.get("voxlingua_temperature", 1.0))
     auto = prisma_auto(rows, r, prisma) if prisma is not None and lc.get("prisma_auto", True) else \
         [{"code": None, "text": "", "model": None}] * len(rows)
-    out = with_priors(rows, fuse(P, auto, langs, lc.get("prisma_auto_acc", 0.9)), langs, lc)
-    for o, p, a in zip(out, P, auto):
+    today = fuse(P, auto, langs, lc.get("prisma_auto_acc", 0.9))
+    fused, votes = witnesses(rows, r, P_raw, auto, today, langs, lc)
+    out = with_priors(rows, today if fused is None else fused, langs, lc)
+    for o, p, a, wd in zip(out, P, auto, votes):
         j = int(p.argmax())
         o.update(lid_audio=langs[j], lid_audio_conf=round(float(p[j]), 3), lid_prisma=a["code"],
                  prisma_auto_text=a["text"], prisma_auto_model=a["model"],
-                 lid_agree=a["code"] == langs[j] if a["code"] else None)
+                 lid_agree=a["code"] == langs[j] if a["code"] else None, lid_witnesses=wd,
+                 lid_fusion="witnesses" if wd else "voxlingua_prisma")
         if a.get("error"):
             o["prisma_auto_error"] = a["error"]
     return out

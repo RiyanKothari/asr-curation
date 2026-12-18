@@ -116,7 +116,7 @@ def segment(r: Run, sid: str) -> dict | None:
         return None
     s = scored(r).get(sid, {})
     extra = {k: s.get(k) for k in ("signals", "word_check_fixed", "word_check_auto", "mms_lang", "prisma_lang",
-                                   "mms_conf", "audio_path")}
+                                   "mms_conf", "audio_path", "lid_prior")}
     return x | extra | {"decision": decisions(r).get(sid)}
 
 

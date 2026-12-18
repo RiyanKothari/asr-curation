@@ -120,8 +120,12 @@ def detect(row: dict, f: dict, cfg: dict) -> list[tuple[str, str]]:
         issues.append(("low_snr", "review"))
     if row["language_conf"] < 0.6:
         issues.append(("uncertain_language", "review"))
-    if row["lid_source"] == "speaker_prior" and row["lid_audio_conf"] > 0.8:
-        issues.append(("language_switch", "review"))              # confident audio LID overruled by the prior: code-switch?
+    # The conversation overruled a turn that was sure of itself on its own (calibrated for its length): a real switch
+    # to another language is rare but costly (a transcript in the wrong language), so a person looks. Older runs
+    # without the flag keep the old rule.
+    held = row["lid_held"] if "lid_held" in row else row["lid_source"] == "speaker_prior" and row["lid_audio_conf"] > 0.8
+    if held:
+        issues.append(("language_switch", "review"))
     return issues
 
 

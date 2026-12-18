@@ -204,6 +204,50 @@ def build(r: Run) -> str:
             "untouched. Native words that share a spelling with an English word (Hindi यह, Tamil அவர், கால்) are "
             "excluded by a frequency check against native FLEURS text.\n")
 
+    from . import lidfuse
+    W = lidfuse.load()
+    if W and any(x.get("lid_turn") for x in man):
+        m = W["measured"]
+        add("## 5e. Short turns: the language, decided with the conversation\n")
+        add("A one- or two-second turn says little about its own language. Measured on windows cut from real speech "
+            "whose language is known (the sample's own calls, plus FLEURS Tamil and Malayalam read speech through "
+            "simulated phone lines; `tools/lid_bench.py`), the old decision was right as often as the new one but "
+            "claimed far more certainty than it had, so on Prisma's word a one-second guess outvoted the whole "
+            "conversation. It is now calibrated for clip length (weights fitted by likelihood, cross-validated by "
+            "conversation) and combined with the conversation by Bayes, at the measured rate of real language switches "
+            f"({W['measured'].get('switch_rate', {}).get('how', '')}).\n")
+        add("| clip | right | confidence claimed, before | after |")
+        add("|---|---|---|---|")
+        for k, v in m.get("calibration", {}).items():
+            add(f"| {k} | {v['after accuracy']:.1%} | {v['before confidence']:.1%} | {v['after confidence']:.1%} |")
+        add("\nInside a conversation, both ways round (a *switched* turn is a real clip given the context of a speaker "
+            "of another language):\n")
+        add("| clip | own-language turns wrong, unseen: before → after | sent to review | switched turns right or reviewed: before → after |")
+        add("|---|---|---|---|")
+        for k, v in m.get("in_conversation", {}).items():
+            rv = v.get("sent_to_review", {}).get(f"review@{r.cfg['lid'].get('switch_review', 0.7)} own")
+            add(f"| {k} | {1 - v['before own']:.1%} → {1 - v['after own']:.1%} | {rv:.1%} | "
+                f"{v['before switched']:.1%} → {v['after right or reviewed switched']:.1%} |")
+        tm = m.get("tamil_malayalam", {})
+        o = m.get("overall", {})
+        if tm:
+            b, a = tm.get("today", {}), tm.get("+".join(W["witnesses"]), {})
+            add(f"\nTamil and Malayalam heard alone, with no conversation (FLEURS, 1-3 s): {a.get('accuracy', 0):.1%} "
+                f"right (before {b.get('accuracy', 0):.1%}); Tamil taken for Malayalam {a.get('ta->ml')}, Malayalam for "
+                f"Tamil {a.get('ml->ta')}, of {m.get('accuracy', {}) and sum(v['n'] for k, v in m['accuracy'].items() if k.startswith('fleurs'))}. "
+                "Inside a conversation the table above applies: a short Tamil turn in a Tamil call stays Tamil.")
+        add(f"\nTried and measured, then left out because they earned nothing: Prisma's own words read for their sounds "
+            f"in any script ({o.get('words alone', 0):.1%} alone; when Prisma names the wrong language its words follow "
+            f"it), and MMS asked through each candidate language's adapter ({o.get('ear alone', 0):.1%} alone; "
+            f"{o.get('vox+prisma+words+ear+sounds', 0):.1%} with everything, against {o.get('+'.join(W['witnesses']), 0):.1%} "
+            f"for the voice and Prisma's vote alone). Prisma's vote counts by what it has earned for each pair of "
+            f"languages: it calls a short Gujarati clip Hindi one time in five, so its \"Hindi\" is weak evidence there.")
+        held = [x for x in man if x.get("lid_source") == "speaker_prior"]
+        sure = [x for x in man if x.get("lid_held")]
+        add(f"\nOn this run: {len(held)} turns took their speaker's language over their own guess. {len(sure)} of them "
+            f"were sure enough on their own to carry a `language_switch` flag, which keeps them away from automatic "
+            f"acceptance: " + ", ".join(f"{n} {t}" for t, n in Counter(x["tier"] for x in sure).most_common()) + ".\n")
+
     lp = r.path("loop_history.jsonl")
     if lp.exists():
         hist = [json.loads(l) for l in lp.read_text(encoding="utf-8").splitlines() if l.strip()]

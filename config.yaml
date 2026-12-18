@@ -21,10 +21,10 @@ segment:
 
 lid:
   model: speechbrain/lang-id-voxlingua107-ecapa
-  short_s: 2.0                    # under this, a segment's own language guess is weak
-  prior_weight: 0.6               # how much the speaker's/recording's language counts for short turns
-  switch_conf: 0.9                # audio LID needed to move a segment off its speaker's language (English exempt)
-  prior_min: 0.6                  # ...and only when the speaker's language is itself clear
+  short_s: 2.0                    # turns this long or longer tell us the speaker's language
+  switch_rate: 0.002              # chance a turn switches to another Indian language (measured: 2 of 1,504 long turns)
+  switch_rate_en: 0.05            # ...or to English (not measured here: no long turn was English; set from your data)
+  switch_review: 0.7              # held to the conversation's language although the turn alone was this sure: review
   prisma_auto: true          # Gnani's own language detection (indic-auto) as a second, stronger LID signal
   prisma_auto_acc: 0.9       # its reliability, measured 0.90-0.92 on known-answer audio
   voxlingua_temperature: 2.25   # calibrates VoxLingua (fitted by log-loss on known-answer audio; 2.0-2.5 leave-one-language-out)

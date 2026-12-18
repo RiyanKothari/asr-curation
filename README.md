@@ -29,7 +29,7 @@ and the data vendors: [docs/LANDSCAPE.md](docs/LANDSCAPE.md).
 flowchart LR
   A[raw recordings<br/>any rate, mono/stereo] --> P[0 probe<br/>real bandwidth, clipping,<br/>dead channels, route]
   P --> S[1 segment<br/>stereo: channel = speaker<br/>mono: VAD + ECAPA clusters<br/>1–20 s, cut at pauses]
-  S --> L[2 language ID<br/>VoxLingua107 × Prisma auto-detect<br/>× speaker prior]
+  S --> L[2 language ID<br/>VoxLingua107 × Prisma auto-detect<br/>calibrated by clip length × conversation]
   L --> T[3 transcribe]
   T --> PR[Prisma v2.5 language code<br/>+ Prisma v3.0 auto mode]
   T --> MM[MMS-1b-all<br/>independent model]
@@ -52,7 +52,7 @@ flowchart LR
 |---|---|---|---|
 | 0 | `probe` | (metadata) | Measures every file instead of trusting its header: real bandwidth, clipping, level, dead channels, stereo layout. Picks a segmentation route per file. |
 | 1 | `segment` | **Q1** | **Stereo calls**: each channel is one party, so speaker separation is exact and free; crosstalk is measured from the other channel. **Mono conversations**: Silero voice activity, then ECAPA speaker embeddings clustered over 1.5 s windows. **Short clips**: silence trimmed. Cuts land at pauses, 1–20 s, never across a speaker change. |
-| 2 | `lid` | **Q2** | Three kinds of evidence multiplied together: VoxLingua107 audio LID; **Gnani's own detector** (Prisma's `indic-auto` mode returns the language it heard), weighted by its measured reliability; and a speaker and recording prior. Short turns lean on the prior. A segment leaves its speaker's language only on confident evidence, or for English: calls switch between a regional language and English, rarely between two regional languages. |
+| 2 | `lid` | **Q2** | VoxLingua107 audio LID and **Gnani's own detector** (Prisma's `indic-auto` mode returns the language it heard), weighed by what each has earned *at that clip length* and, for Prisma, for that pair of languages (it calls short Gujarati clips Hindi one time in five). Fitted and cross-validated on a short-clip benchmark cut from real speech of known language (`tools/lid_bench.py`, including FLEURS Tamil and Malayalam). Then Bayes with the speaker's other turns at the measured rate of real language switches; a turn sure of itself but held to its speaker's language goes to a person (`language_switch`). [docs/V2.md §11](docs/V2.md). |
 | 3 | `asr` | **Q3** | **Two Gnani model versions** (Prisma with the language code, v2.5; Prisma auto mode, v3.0) and **one independent model** (Meta MMS-1b-all, different training data). MMS scores each Prisma text against the audio and the better-supported one becomes the label. Aggregated, that is a label-free A/B test of the two Prisma versions. |
 | 3b | `labels` | (v2) | Transcripts that came with the audio are force-aligned and scored like Prisma's: verified ones become the label and a reference for Prisma; flagged ones go to review with a reason. |
 | 4–6 | `score` | **Q4, Q5, Q6** | Signals become named issues, issues become tiers under a fixed precedence. A calibrated model turns the signals into P(usable). |
