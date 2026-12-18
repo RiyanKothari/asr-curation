@@ -144,6 +144,8 @@ python -m venv .venv && .venv/Scripts/activate              # or source .venv/bi
 pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
 pip install -r requirements.txt
 # GNANI_API_KEY in .env (or ../Agnani/.env)
+# the quality stage's 1.2 MB DNSMOS model (Microsoft DNS-Challenge), once:
+curl -L -o models/dnsmos/sig_bak_ovr.onnx --create-dirs https://github.com/microsoft/DNS-Challenge/raw/master/DNSMOS/DNSMOS/sig_bak_ovr.onnx
 python -m curate.cli run                                     # all stages
 python -m curate.cli run --from score --to export            # re-run part of it (stages read the previous JSONL)
 python -m curate.cli run --shard 3/8 --to asr                # on machine 3 of 8: per-file stages, its eighth of the files

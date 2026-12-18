@@ -16,3 +16,4 @@ pyyaml
 httpx
 huggingface_hub
 av>=14            # decodes mp3/m4a/opus/amr and the audio track of video uploads (ingest)
+onnxruntime>=1.18      # DNSMOS speech-quality model (quality stage), CPU
