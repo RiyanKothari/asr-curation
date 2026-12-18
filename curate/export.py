@@ -19,6 +19,7 @@ from pathlib import Path
 import pandas as pd
 
 from .common import Run, read_jsonl, write_jsonl
+from .codemix import canonical, code_mix
 from .training import assign_splits, find_duplicates, sampling_weights, text_norm, write_nemo_tarred, write_shards
 
 FIELDS = [  # the metadata kept per segment (question 7), in reading order
@@ -33,7 +34,7 @@ FIELDS = [  # the metadata kept per segment (question 7), in reading order
     # outside transcripts (curate ingest): what was supplied, whether the audio supports it, and what it says of Prisma
     "label_source", "tier_machine", "supplied_text", "supplied_text_ok", "supplied_issues", "supplied_fit",
     "prisma_cer_vs_supplied", "supplied_language", "supplied_source", "ingest_batch", "language_check", "lid_before_supplied",
-    "pii_runs", "pii_spans_s", "pii_audio_redacted", "mos_sig", "mos_bak", "mos_ovr", "tts_grade",
+    "pii_runs", "pii_spans_s", "pii_audio_redacted", "human_edited", "mos_sig", "mos_bak", "mos_ovr", "tts_grade",
 ]
 
 
@@ -50,7 +51,49 @@ def run(r: Run) -> list[dict]:
         row = x | {"audio_filepath": str(dst.relative_to(out_dir)).replace("\\", "/"), "text": label,
                    "label_source": "supplied" if x.get("supplied_text_ok") else "prisma",
                    "agree_cer": x["signals"]["agree_cer"], "cps": x["signals"]["cps"], "needs_review": x["tier"] == "review"}
-        final.append({k: row.get(k) for k in FIELDS} | {"text_norm": text_norm(label)})
+        final.append({k: row.get(k) for k in FIELDS} | {"text_norm": text_norm(canonical(label, lang)),
+                                                         "code_mix": code_mix(label, lang)})
+
+    # calibrated confidence: review segments the self-test says are good, at a measured precision, are accepted.
+    # Not the ones held for a number, a privacy cut, or a supplied transcript: those need a person whatever the score.
+    st = r.path("05_selftest.json")
+    promo = ((json.loads(st.read_text(encoding="utf-8")).get("calibration") or {}).get("promote")
+             if st.exists() else None)
+    if promo and r.cfg.get("selftest", {}).get("promote", True):
+        keep_for_people = {"number_contested", "number_not_heard", "unverified_number", "versions_disagree_on_number",
+                           "supplied_transcript_suspect", "word_not_heard", "pii_not_locatable_in_audio"}
+        for x in final:
+            if x["tier"] == "review" and (x.get("p_good") or 0) >= promo["threshold"] \
+                    and x["tier_reason"] not in keep_for_people:
+                x.update(tier="accept", tier_reason="confident_after_calibration", needs_review=False)
+
+    # people's decisions win over the machine's, on every run (curate/review.py keeps them)
+    from .review import decisions
+    from .redact import find_runs, _words, mask_text
+    human = decisions(r)
+    for x in final:
+        k = human.get(x["segment_id"])
+        if not k:
+            continue
+        if k["decision"] == "reject":
+            x.update(tier="reject", tier_reason="human_review", needs_review=False)
+            continue
+        text = (k.get("text") or x["text"]).strip()
+        if find_runs(_words(text), x["language"]):
+            if not x.get("pii_audio_redacted"):
+                # the reviewer typed a personal number the audio still holds: the clip cannot ship as it is
+                x.update(tier="reject", tier_reason="pii_in_reviewed_text", needs_review=False)
+                continue
+            text = mask_text(text, x["language"])[0]     # the audio is already cut: the text must not put it back
+        x.update(tier="accept", tier_reason="human_review", needs_review=False, human_edited=text != x["text"],
+                 text=text, text_norm=text_norm(canonical(text, x["language"])), code_mix=code_mix(text, x["language"]))
+    from .score import review_priority
+    nums = {x["segment_id"]: x["signals"].get("numbers") for x in rows}
+    for x in final:
+        x["signals"] = {"numbers": nums.get(x["segment_id"])}
+    review_priority(final)                                   # with calibrated confidence, after the moves above
+    for x in final:
+        del x["signals"]
 
     # training-grade extras: benchmark sentences and duplicates out, leak-free splits, sampling weights
     dups = find_duplicates(final, out_dir)

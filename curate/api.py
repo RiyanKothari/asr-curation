@@ -104,6 +104,8 @@ def segments(r: Run) -> list[dict]:
         y["pii"] = bool(x.get("pii_runs"))
         y["supplied"] = bool(x.get("supplied_text"))
         y["decided"] = (dec.get(x["segment_id"]) or {}).get("decision")
+        y["code_mix"] = x.get("code_mix") or 0
+        y["human"] = x.get("tier_reason") == "human_review"
         out.append(y)
     return out
 
@@ -206,7 +208,8 @@ def trust(r: Run) -> dict:
     bench = [x for x in rows if x.get("benchmark_match")]
     hl = _load(r.path("human_labels.jsonl"))
     return {"selftest": st, "benchmark_held_out": len(bench), "human_labels": len(hl),
-            "frozen": r.path("selftest_frozen.json").exists()}
+            "frozen": r.path("selftest_frozen.json").exists(), "loop": _load(r.path("loop_history.jsonl")),
+            "promoted": sum(1 for x in rows if x.get("tier_reason") == "confident_after_calibration")}
 
 
 def training(r: Run) -> list[dict]:

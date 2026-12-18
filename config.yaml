@@ -48,4 +48,6 @@ redact:                           # personal numbers (account, card, ID, OTP, ph
 
 selftest:
   canary_rate: 0.08               # share of segments given a planted, known-bad transcript
+  promote: true                   # accept review segments the calibrated model is confident about...
+  promote_precision: 0.92         # ...at this precision on held-out labels ("match_accept": the accept tier's own)
   seed: 7

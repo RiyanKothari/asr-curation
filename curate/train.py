@@ -180,7 +180,7 @@ def gold_items(r: Run, lang: str) -> list[dict]:
 
 def run_lang(r: Run, lang: str, k: int = 8, mode: str = "adapters", epochs: float = 4.0, lr: float = 1e-3,
              seed: int = 0, conditions=("curated", "random", "all"), holdout_min: float = 4.0,
-             noise: float = 0.0) -> dict:
+             noise: float = 0.0, suffix: str = "") -> dict:
     ds = r.path("dataset")
     rows = [x for x in read_jsonl(ds / "manifest.jsonl") if x["language"] == lang]
     gold = gold_items(r, lang)
@@ -222,6 +222,7 @@ def run_lang(r: Run, lang: str, k: int = 8, mode: str = "adapters", epochs: floa
                 "noisy_accept": [x for x in noisy if x["tier"] == "accept"]}
         conditions = tuple(sets)
         tag += f"_noise{int(noise * 100)}"
+    tag += suffix                                    # e.g. "_loop3": a review round's model, kept beside the others
     print(f"[train {lang}] pool {len(pool)} ({sum(x['dur'] for x in pool) / 60:.1f} min), curated {len(curated)} "
           f"({target / 60:.1f} min), random {len(rand)}, held-out {len(heldout)}, gold {len(gold)}", flush=True)
     extract(pool + heldout + gold, lang, k, cache)

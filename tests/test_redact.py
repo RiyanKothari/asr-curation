@@ -85,3 +85,16 @@ def test_reduplicated_numbers_are_speech_not_identifiers():
 def test_a_number_followed_by_a_currency_is_an_amount():
     assert find_runs("pay eighty sixty rupees now".split(), "en") == []
     assert find_runs("pay nine eight four five today".split(), "en") == [(1, 4, 4)]
+
+
+def test_malayalam_and_kannada_numbers_prisma_spells_its_own_way():
+    from curate.redact import values
+    ml, kn = values("ml"), values("kn")
+    assert ml["ഏഴ്സ്"] == 7 and ml["ഒമ്പത്"] == 9                # units as Prisma writes them after a tens word
+    assert ml["എൺപത്തിയേഴ്"] == 87 and ml["എൺപത്തിയെട്ട്"] == 88   # a batch slip had filed 87's word under 88
+    assert kn["ತೊಂಬತ್ತ"] == 90                                     # the tens prefix in ತೊಂಬತ್ತ ಮೂರು (93)
+    # a phone number read in pairs: 98 27 37 87 10
+    runs = find_runs("ನನ್ನ ನಂಬರ್ ತೊಂಬತ್ತೆಂಟು ಇಪ್ಪತ್ತೇಳು ಮೂವತ್ತೇಳು ಎಂಬತ್ತೇಳು ಹತ್ತು".split(), "kn")
+    assert runs == [(2, 6, 10)]
+    runs = find_runs("എന്റെ നമ്പർ ഇരുപത്തി ഏഴ്സ് മുപ്പത്തി ഏഴ്സ് എൺപത്തിയേഴ് പത്ത്".split(), "ml")   # 27 37 87 10
+    assert runs == [(2, 7, 8)]

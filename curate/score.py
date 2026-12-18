@@ -172,7 +172,8 @@ def review_priority(rows: list[dict]) -> None:
         if r["tier"] != "review":
             r["review_priority"] = None
             continue
-        uncertainty = 1 - abs(r["quality"] - 0.5) * 2
+        q = r["p_good"] if r.get("p_good") is not None else r["quality"]   # calibrated, once the self-test has run
+        uncertainty = 1 - abs(q - 0.5) * 2
         rarity = min(3.0, (total / len(hours)) / max(hours[r["language"]], 1))
         r["review_priority"] = round((0.4 + uncertainty) * (0.5 + rarity) * (1.5 if r["signals"]["numbers"] else 1.0), 3)
     # diversity: the 10th doubtful clip of one speaker teaches less than the 1st of another, so each speaker's clips

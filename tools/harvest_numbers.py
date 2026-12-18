@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from curate.gnani import Prisma, Timbre, load_env  # noqa: E402
 from curate.lid import PRISMA  # noqa: E402
+from curate.codemix import key  # noqa: E402
 from curate.redact import COLLOQUIAL  # noqa: E402
 
 LANGS = ["hi", "mr", "gu", "bn", "pa", "kn", "ta", "te", "ml"]
@@ -98,21 +99,6 @@ def main() -> None:
                 table[w[0]] = n
             else:
                 conflicts.append({"n": n, "repair_heard": " ".join(w)})
-        # two-word readings: "ఇరవై ఒకటి" (a tens word + a unit) needs nothing new, since the run detector joins them;
-        # "இருபத்தி ரெண்டு" (a tens *prefix* + a unit) teaches the prefix, stored with its tens value
-        units = {w: v for w, v in (table | COLLOQUIAL.get(lang, {})).items() if 1 <= v <= 9}
-        prefixes, covered = {}, set()
-        for c in conflicts:
-            heard = (c.get("heard") or c.get("repair_heard") or "").split()
-            if len(heard) != 2 or heard[1] not in units or c["n"] < 20:
-                continue
-            tens = c["n"] - units[heard[1]]
-            if tens % 10:
-                continue
-            if table.get(heard[0]) == tens or prefixes.get(heard[0]) == tens:
-                covered.add(c["n"])
-            elif heard[0] not in table:
-                prefixes[heard[0]] = tens; covered.add(c["n"])
         # a word that is the start of another number's word, 2+ letters shorter, may be a clipped reading ("முப்ப" for
         # "முப்பது"): kept only if that number, asked alone, comes back as exactly this word
         for w, v in list(table.items()):
@@ -121,7 +107,56 @@ def main() -> None:
                 if again != [w]:
                     del table[w]
                     conflicts.append({"n": v, "dropped_clipped": w, "single_heard": " ".join(again)})
+        # a compound whose ending spells another unit is a batch slip both readings shared: Malayalam എൺപത്തിയേഴ്
+        # (eighty-seven) stored as 88. Compared by sound (curate.codemix.key), the longest unit ending decides. Only
+        # where numbers are built as tens + unit (the Dravidian languages): Hindi, Marathi, Gujarati and Bengali fuse
+        # them, and 59 is "one less than sixty" (ঊনষাট), whose ending sounds like eight.
+        unit_keys = sorted(((key(w), v) for w, v in (table | COLLOQUIAL.get(lang, {})).items() if 1 <= v <= 9),
+                           key=lambda kv: -len(kv[0]))
+        for w, v in list(table.items()):
+            if lang in ("kn", "ta", "te", "ml") and v > 20 and v % 10:
+                end = next((u for k, u in unit_keys if len(k) >= 3 and key(w) != k and key(w).endswith(k)), None)
+                if end is not None and end != v % 10:
+                    del table[w]
+                    conflicts.append({"n": v, "dropped_unit_mismatch": w, "ends_like": end})
+        # two-word readings, "a tens word + a unit": nothing new is needed when both are known, since the run detector
+        # joins them. Otherwise they teach what is missing: a unit spelled another way after a tens word (Malayalam
+        # ഏഴ്സ് for 7, ഒമ്പത് for 9), or a tens *prefix* (Tamil இருபத்தி, Kannada ತೊಂಬತ್ತ), stored with its value.
+        # Learned after the checks above, so a word they removed can come back in the role it really has.
+        prefixes, covered = {}, set()
+        def unit_of(w, table=table, extra=COLLOQUIAL.get(lang, {})):   # the dicts grow in place as words are learned
+            v = table.get(w, extra.get(w))
+            return v if v and 1 <= v <= 9 else None
+
+        def tens(w, table=table, prefixes=prefixes):
+            v = table.get(w, prefixes.get(w))
+            return v if v and v >= 20 and v % 10 == 0 else None
+
+        for _ in range(5):                                   # until nothing new is learned: one fact can unlock another
+            before = len(table) + len(prefixes)
+            for c in list(conflicts):
+                heard = (c.get("heard") or c.get("repair_heard") or "").split()
+                if len(heard) != 2 or c.get("n") is None or c["n"] < 20:
+                    continue
+                a, b = heard
+                if tens(a) and unit_of(b) and tens(a) + unit_of(b) == c["n"]:
+                    covered.add(c["n"])
+                elif tens(a) and b not in table and 1 <= c["n"] - tens(a) <= 9:
+                    conflicts.append({"n": c["n"] - tens(a), "learned_unit": b, "from": c["n"]})
+                    table[b] = c["n"] - tens(a); covered.add(c["n"])
+                elif unit_of(b) and a not in table and a not in prefixes and (c["n"] - unit_of(b)) % 10 == 0:
+                    prefixes[a] = c["n"] - unit_of(b); covered.add(c["n"])
+            if len(table) + len(prefixes) == before:
+                break
         table.update(prefixes)
+        # a word dropped for the wrong unit is still a real word: its start spells a tens prefix and its end a unit, so
+        # it is filed again under the number it does say (എൺപത്തിയേഴ് = 80 + 7)
+        for c in [c for c in conflicts if "dropped_unit_mismatch" in c]:
+            w = c["dropped_unit_mismatch"]
+            t = next((v for p, v in sorted(prefixes.items(), key=lambda kv: -len(kv[0])) if key(w).startswith(key(p))), None)
+            if t is not None and w not in table:
+                table[w] = t + c["ends_like"]
+                c["refiled_as"] = table[w]
         missing = sorted(set(range(100)) - set(table.values()) - covered)
         lex[lang] = {"words": dict(sorted(table.items(), key=lambda kv: kv[1])), "prefixes": prefixes,
                      "agreed_by_both_readings": agreed, "missing": missing, "conflicts": conflicts}

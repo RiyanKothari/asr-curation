@@ -190,11 +190,29 @@ def featvec(sig: dict) -> list[float]:
             min(sig.get("unexplained_s", 0.0), 5), max(sig.get("weakest_word", 0.0), -20)]
 
 
-def calibrate(examples: list[dict]):
+def promote_threshold(p: np.ndarray, y: np.ndarray, target: float = 0.95, min_n: int = 30, src=None) -> dict | None:
+    """The lowest calibrated confidence above which transcripts are good at least `target` of the time, measured on
+    cross-validated predictions (each label scored by a model that never saw it). None if no threshold reaches it."""
+    for t in np.round(np.arange(0.50, 0.995, 0.01), 2):
+        sel = p >= t
+        if sel.sum() >= min_n and y[sel].mean() >= target:
+            by = {}
+            if src is not None:                          # precision above the line, per kind of evidence
+                for k in sorted(set(src)):
+                    m = sel & (src == k)
+                    if m.any():
+                        by[k] = {"n": int(m.sum()), "precision": round(float(y[m].mean()), 3)}
+            return {"threshold": float(t), "precision_cv": round(float(y[sel].mean()), 3), "n_above": int(sel.sum()),
+                    "target": target, "by_source": by}
+    return None
+
+
+def calibrate(examples: list[dict], target=0.92):
     from sklearn.linear_model import LogisticRegression
     from sklearn.model_selection import cross_val_predict
     X = np.array([featvec(e["signals"]) for e in examples])
     y = np.array([e["label_good"] for e in examples])
+    src = np.array([e.get("src", "?") for e in examples])
     if len(set(y)) < 2 or len(y) < 20:
         return None, {}
     clf = LogisticRegression(max_iter=2000, C=1.0)
@@ -207,7 +225,20 @@ def calibrate(examples: list[dict]):
             bins.append({"p_range": f"{lo:.1f}-{lo + 0.2:.1f}", "n": int(sel.sum()), "mean_p": round(float(p[sel].mean()), 3),
                          "actual_good": round(float(y[sel].mean()), 3)})
     brier = float(np.mean((p - y) ** 2))
+    # the bar a promoted segment must clear: a fixed precision on held-out labels (selftest.promote_precision, default
+    # 0.92, above the accept tier's own measured precision so promotions raise the average), or "match_accept"
+    tiers = np.array([e.get("tier") for e in examples])
+    acc = tiers == "accept"
+    acc_prec = round(float(y[acc].mean()), 3) if acc.any() else None
+    tgt = (acc_prec if acc_prec is not None else 0.95) if target == "match_accept" else float(target)
     return clf, {"n": int(len(y)), "positives": int(y.sum()), "brier": round(brier, 4), "reliability": bins,
+                 "accept_precision_labelled": acc_prec,
+                 "promote": promote_threshold(p, y, tgt, src=src),
+                 # the whole dial, so a data lead can choose a different point knowingly
+                 "promote_curve": [{"threshold": float(t), "n": int((p >= t).sum()),
+                                    "precision": round(float(y[p >= t].mean()), 3) if (p >= t).any() else None,
+                                    "planted_through": int(((p >= t) & (src == "planted")).sum())}
+                                   for t in np.round(np.arange(0.5, 0.96, 0.05), 2)],
                  "weights": dict(zip(FEATS, np.round(clf.coef_[0], 3).tolist())), "intercept": round(float(clf.intercept_[0]), 3)}
 
 
@@ -266,7 +297,10 @@ def run(r: Run) -> list[dict]:
     # outside transcripts the audio verified (curate ingest): real speech, a real reference for Prisma's text
     sup_rows = [x for x in rows if x.get("supplied_text_ok") and x.get("prisma_cer_vs_supplied") is not None]
     supplied = [{"signals": x["signals"], "label_good": int(x["prisma_cer_vs_supplied"] <= 0.10)} for x in sup_rows]
-    clf, cal = calibrate(can + ka + real + human + supplied)
+    tagged = ([c | {"src": "planted"} for c in can] + [k | {"src": "known_answer"} for k in ka] +
+              [x | {"src": "benchmark"} for x in real] + [h | {"src": "human"} for h in human] +
+              [x | {"src": "supplied"} for x in supplied])
+    clf, cal = calibrate(tagged, r.cfg.get("selftest", {}).get("promote_precision", 0.92))
     if cal:
         cal["sources"] = {"planted_bad": len(can), "known_answer": len(ka), "real_speech_with_reference": len(real),
                           "human_review": len(human), "supplied_transcripts": len(supplied)}

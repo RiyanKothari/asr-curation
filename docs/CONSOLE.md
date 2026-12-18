@@ -10,11 +10,11 @@ python -m curate.cli serve --config config.yaml
 | Section | What it is for |
 |---|---|
 | **Overview** | One sentence: how much is ready to train on, and how much waits for a person. Hours by language and tier, how far to trust the labels (self-test numbers), why segments were held back, which to review next, and pipeline speed on this machine. |
-| **Segments** | Every segment, filtered by language, tier, reason, voice grade, redaction, supplied text, batch, or words in the transcript. |
+| **Segments** | Every segment, filtered by language, tier, reason, voice grade, redaction, supplied text, English words (code-mix), reviewed by a person, batch, or words in the transcript. |
 | **Segment** | The evidence for one decision, laid out below. |
 | **Review** | The queue, most valuable first, with keyboard controls: <kbd>A</kbd> accept (with your edit, if you made one), <kbd>R</kbd> reject, <kbd>U</kbd> undo, <kbd>E</kbd> edit, <kbd>J</kbd>/<kbd>K</kbd> next and previous, <kbd>Space</kbd> play. Decisions are saved as you go and folded into the dataset with one button. They also become calibration labels for the next self-test. |
 | **Add data** | Drop recordings, transcripts, folders or zips. They go through every stage and join the dataset under the same rules. |
-| **Self-test** | The exam each run sits: planted errors caught by kind, known-answer clips by phone-line type, and a reliability chart of the quality estimate. |
+| **Self-test** | The exam each run sits: planted errors caught by kind, known-answer clips by phone-line type, and a reliability chart of the quality estimate. Below it, the line above which the estimate may accept a review segment on its own, with the precision measured per kind of label, and the table of review rounds (`curate loop`): decisions, hours accepted, queue size, promotions and Brier per round. |
 | **Redaction** | Every segment that had a personal number cut out, with where in the audio it was cut. |
 | **Training** | Each fine-tuning experiment: CER per selection, and which differences are significant. |
 | **Exports** | NeMo tarred buckets, voice-grade manifests and every file in the dataset folder. |

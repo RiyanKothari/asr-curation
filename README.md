@@ -153,6 +153,8 @@ python -m curate.cli merge --shards 8                        # once all 8 finish
 python -m curate.cli run --from score                        # global stages once: baselines, self-test, splits, export
 python -m http.server -d runs/sample/dataset                 # then open /review.html to review
 python -m curate.cli apply-review decisions.json             # fold human decisions back in
+python -m curate.cli loop                                    # a review round: apply, recalibrate, promote, re-rank
+python -m curate.cli loop --train kn                         # the same, then fine-tune MMS on the round's dataset
 python -m curate.cli ingest new_calls/ vendor_labels.csv     # add outside audio (any format, video too) + transcripts
 python -m curate.cli serve                                   # the console at http://127.0.0.1:8793 (local only)
 python -m curate.cli train --lang kn                         # train MMS on curated vs random vs all; compare
@@ -178,4 +180,5 @@ measured throughput and the real bottleneck (Prisma's one request per key): [doc
 - **Inflected spoken numbers**: common ordinals, counted forms and colloquial forms are covered (v2); forms outside
   the lists are not.
 - **Calibration data.** The calibrated probability is learned from planted errors, synthetic speech and benchmark
-  matches. Real reviewer decisions (`apply-review`) are the data that should replace it over time.
+  matches, plus reviewer decisions once there are some (`curate loop`, docs/V2.md section 10). So far the reviewer
+  was a script that knows the answers (37 decisions), not people at the console.

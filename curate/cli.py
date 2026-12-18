@@ -49,6 +49,20 @@ def apply_review(decisions: str, config: str = "config.yaml"):
 
 
 @app.command()
+def loop(config: str = "config.yaml", decisions: str = typer.Option(None, help="decisions.json; default: the console's"),
+         train: str = typer.Option(None, help="also fine-tune MMS for this language and keep the round's result")):
+    """One review round: apply decisions, recalibrate on them, promote what is now confidently good, re-rank the queue."""
+    import json
+    from .loop import round_
+    r = Run(config)
+    p = decisions or str(r.path("console_decisions.json"))
+    d = json.loads(open(p, encoding="utf-8").read()) if __import__("os").path.exists(p) else {}
+    round_(r, d, train, log=typer.echo)
+    if not decisions and d:
+        open(p, "w", encoding="utf-8").write("{}")         # the console's pending decisions are now applied
+
+
+@app.command()
 def merge(n: int = typer.Option(..., "--shards", help="N: how many shards ran"), config: str = "config.yaml",
           upto: str = typer.Option("asr", help="last per-file stage the shards ran")):
     """Gather N shards' per-file stages into the main work folder, so the global stages (score onward) see everything.

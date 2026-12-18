@@ -191,6 +191,41 @@ def build(r: Run) -> str:
             f"{l} {H([x for x in tg if x['language'] == l]) * 60:.0f} min" for l in sorted({x['language'] for x in tg})) +
             ". Manifests: `tts_<lang>.jsonl`.\n")
 
+    if any("code_mix" in x for x in man):
+        add("## 5c. English inside Indian speech\n")
+        cm = [x for x in man if (x.get("code_mix") or 0) > 0]
+        add(f"- **{len(cm)} segments ({fh(H(cm))}) carry English words** (`code_mix` = share of words that are "
+            f"English, found by Prisma's own spelling of 115 common English words in each language, harvested from "
+            f"Gnani's speech stack: `tools/harvest_loanwords.py`). By language: " + ", ".join(
+            f"{l} {sum(1 for x in cm if x['language'] == l)}/{sum(1 for x in man if x['language'] == l)}"
+            for l in sorted({x['language'] for x in man}) if any(x['language'] == l for x in cm)) + ".")
+        add("- In `text_norm` (the training target) every such word is spelled the one way Prisma spells it, so one "
+            "sound has one target: nukta, anusvara and short/long vowel variants are merged. The displayed `text` is "
+            "untouched. Native words that share a spelling with an English word (Hindi यह, Tamil அவர், கால்) are "
+            "excluded by a frequency check against native FLEURS text.\n")
+
+    lp = r.path("loop_history.jsonl")
+    if lp.exists():
+        hist = [json.loads(l) for l in lp.read_text(encoding="utf-8").splitlines() if l.strip()]
+        add("## 5d. Review rounds (`curate loop`)\n")
+        add("Each round: reviewers' decisions are applied and kept for every later run; the self-test refits its "
+            "quality model with them as labels and measures, on held-out predictions, the confidence above which "
+            f"transcripts are good at least {r.cfg.get('selftest', {}).get('promote_precision', 0.92)} of the time; review "
+            "segments above it are accepted, except those held for numbers, privacy or a supplied transcript; the queue "
+            "is re-ranked by calibrated uncertainty.\n")
+        add("| round | decisions | accepted | review queue | human-decided | promoted | Brier |")
+        add("|---|---|---|---|---|---|---|")
+        for e in hist[-8:]:
+            a = e["after"]
+            add(f"| {e['round']} | {e['decisions_this_round']} | {fh(a['accept_h'])} | {a['review_n']} | {a['human']} | "
+                f"{a['promoted']} | {a['brier']} |")
+        pr = (st.get("calibration") or {}).get("promote")
+        if pr:
+            add(f"\nPromotion line now: calibrated p ≥ {pr['threshold']}, precision {pr['precision_cv']} on "
+                f"{pr['n_above']} held-out labelled items above it (" + ", ".join(
+                    f"{k} {v['precision']} of {v['n']}" for k, v in pr.get("by_source", {}).items()) + ").")
+        add("")
+
     batches = sorted(r.path("ingest").glob("*/ingest.json")) if r.path("ingest").exists() else []
     sup = st.get("supplied_transcripts")
     if batches or sup:

@@ -54,7 +54,9 @@ export const LANG = { hi: "Hindi", mr: "Marathi", gu: "Gujarati", bn: "Bengali",
 export const WHY = {
   all_signals_agree: "Every check agrees: the transcript fits the audio, both models agree, nothing is left out.",
   supplied_transcript_verified: "The supplied transcript was checked against the audio and holds up.",
-  human_review: "Decided by a reviewer.",
+  human_review: "Decided by a reviewer. The decision is kept on every rerun.",
+  confident_after_calibration: "Held for review, then accepted: the calibrated estimate is above the line where labelled segments it never saw were good at the target rate.",
+  pii_in_reviewed_text: "The reviewer typed a personal number this clip's audio still holds, so the clip cannot ship.",
   benchmark_sentence_held_out: "This sentence is in a public benchmark, so it is kept out of training to keep the benchmark honest.",
   empty_transcript: "There is speech, but the transcript is empty.",
   low_quality: "Too many signals are bad at once to be worth a reviewer's time.",
@@ -225,7 +227,8 @@ export function applyFilters(all, q) {
   const s = (q.q || "").trim().toLowerCase();
   return all.filter((x) => (!q.lang || x.language === q.lang) && (!q.tier || x.tier === q.tier)
     && (!q.reason || x.tier_reason === q.reason) && (!q.tts || x.tts_grade) && (!q.pii || x.pii)
-    && (!q.supplied || x.supplied) && (!q.batch || x.ingest_batch === q.batch)
+    && (!q.supplied || x.supplied) && (!q.batch || x.ingest_batch === q.batch) && (!q.mix || x.code_mix > 0)
+    && (!q.human || x.human)
     && (!s || x.text.toLowerCase().includes(s) || x.segment_id.toLowerCase().includes(s)));
 }
 function setQuery(q) {
@@ -251,6 +254,8 @@ async function segments(p, box) {
         el("td", {}, el("span.flags", {}, x.pii && el("span.flag.pii", { title: "a personal number was cut out" }, "redacted"),
           x.tts_grade && el("span.flag", { title: "clean enough to train a voice" }, "voice"),
           x.supplied && el("span.flag", { title: x.supplied_text_ok ? "supplied transcript, verified" : "supplied transcript, did not hold up" }, x.supplied_text_ok ? "supplied, verified" : "supplied, suspect"),
+          x.code_mix > 0 && el("span.flag", { title: `${Math.round(x.code_mix * 100)}% of the words are English` }, "English words"),
+          x.human && el("span.flag", { title: "a reviewer's decision, kept on every rerun" }, "reviewed"),
           x.decided && el("span.flag", {}, `you: ${x.decided}`))),
         el("td.r.faint", {}, LANG[x.language] || x.language),
         el("td.r.num", {}, fmt.s(x.duration_s))));
@@ -281,7 +286,8 @@ async function segments(p, box) {
       el("div.seg", { role: "group", "aria-label": "Tier" }, tierBtns),
       sel("lang", langs.map((l) => [l, LANG[l] || l]), "All languages"),
       sel("reason", reasons.map((r) => [r, reasonLabel(r)]), "Any reason"),
-      chk("tts", "Voice-grade"), chk("pii", "Redacted"), chk("supplied", "Supplied text"), count),
+      chk("tts", "Voice-grade"), chk("pii", "Redacted"), chk("supplied", "Supplied text"), chk("mix", "English words"),
+      chk("human", "Reviewed"), count),
     el("table.rows", {}, el("thead", {}, el("tr", {}, el("th", {}, el("span.sr", {}, "Tier")), el("th", {}, "Transcript"), el("th", {}, "Reason"),
       el("th", {}, ""), el("th.r", {}, "Language"), el("th.r", {}, "Length"))), list));
   refresh();
@@ -416,8 +422,23 @@ async function trust(p, box) {
         el("div", {}, el("p", {}, `Across ${cal.n} segments with a known verdict, the estimate's Brier score is ${cal.brier.toFixed(3)}. On the chart, a point on the dashed line means the estimate is right about itself: of segments it gave about 70%, about 70% really were good. Larger points hold more segments.`),
           el("p.mut", {}, `Labels come from planted errors, known-answer clips${t.human_labels ? `, and ${t.human_labels} reviewer decisions` : ""}${st.supplied_transcripts ? ", and verified supplied transcripts" : ""}.`),
           el("p.mut", {}, `${t.benchmark_held_out} segments match a public benchmark sentence and are held out of training.`))));
+    const pr = cal.promote;
+    box.append(el("h2", {}, "What the estimate is allowed to decide"),
+      pr ? el("p", {}, `Review segments whose estimated chance of being good is at least ${pr.threshold} are accepted without a person: ${t.promoted} in this dataset. The line is set where labelled segments the estimate never saw were good ${fmt.pct(pr.precision_cv)} of the time (${pr.n_above} of them above it). Segments held for a number, a privacy cut or a supplied transcript always wait for a person.`)
+         : el("p", {}, "No confidence level reaches the target precision on the labelled segments yet, so nothing is accepted on the estimate alone. Reviewer decisions add labels; the line is measured again each round."),
+      pr && Object.keys(pr.by_source || {}).length ? el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Labelled segments above the line"), el("th.r", {}, "Segments"), el("th.r", {}, "Good"))),
+        el("tbody", {}, Object.entries(pr.by_source).map(([k, v]) => el("tr", {}, el("td", {}, SRC[k] || k), el("td.r", {}, v.n), el("td.r", {}, fmt.pct(v.precision)))))) : null);
   }
+  const L = t.loop || [];
+  box.append(el("h2", {}, "Review rounds"));
+  if (!L.length) { box.append(el("p.empty", {}, "No review round has run. Decide segments in Review, then press Apply, or run ", el("code", {}, "curate loop"), ".")); return; }
+  box.append(el("p", {}, "Each round applies reviewers' decisions, keeps them for every later run, refits the estimate with them as labels, measures the line again and re-ranks the queue so the next hour of listening goes where the estimate is least sure."),
+    el("table", {}, el("thead", {}, el("tr", {}, ["Round", "Decisions", "Accepted", "Waiting for review", "Decided by people", "Accepted on the estimate", "Brier"].map((h, i) => el(i ? "th.r" : "th", {}, h)))),
+      el("tbody", {}, L.slice(-8).map((e) => el("tr", {}, el("td", {}, String(e.round)), el("td.r", {}, e.decisions_this_round),
+        el("td.r", {}, fmt.h(e.after.accept_h)), el("td.r", {}, e.after.review_n), el("td.r", {}, e.after.human), el("td.r", {}, e.after.promoted),
+        el("td.r", {}, e.after.brier == null ? "–" : e.after.brier.toFixed(3)))))));
 }
+const SRC = { planted: "Planted errors (all bad on purpose)", known_answer: "Known-answer clips", benchmark: "Benchmark sentences", human: "Reviewer decisions", supplied: "Verified supplied transcripts" };
 
 // ── privacy ──────────────────────────────────────────────────────────────────────────────────────────────────────
 async function privacy(p, box) {
