@@ -135,6 +135,16 @@ def train(lang: list[str] = typer.Option(None, help="languages (default: every l
         typer.echo(f"{x['lang']}: " + json.dumps(x["cer"]))
 
 
+@app.command("third-ear")
+def third_ear(config: str = "config.yaml", evaluate_only: bool = typer.Option(False, help="skip transcribing; re-score")):
+    """IndicConformer as a third, independent transcriber, and the pre-registered test of what it may decide."""
+    from . import third_ear as te
+    r = Run(config)
+    if not evaluate_only:
+        te.run(r)
+    typer.echo(json.dumps(te.evaluate(r), indent=2, ensure_ascii=False))
+
+
 @app.command()
 def serve(config: str = "config.yaml", port: int = 8793):
     """The local console (127.0.0.1 only): browse and review the dataset, see the evidence, add outside data."""

@@ -117,7 +117,16 @@ def segment(r: Run, sid: str) -> dict | None:
     s = scored(r).get(sid, {})
     extra = {k: s.get(k) for k in ("signals", "word_check_fixed", "word_check_auto", "mms_lang", "prisma_lang",
                                    "mms_conf", "audio_path", "lid_prior")}
-    return x | extra | {"decision": decisions(r).get(sid)}
+    ear = third_ear(r).get(sid)                           # IndicConformer, a third independent ear, when it has run
+    return x | extra | {"decision": decisions(r).get(sid), "ic_text": ear and ear["ic_text"]}
+
+
+def third_ear(r: Run) -> dict[str, dict]:
+    rows = _load(r.path("06_third_ear.jsonl"))
+    key = f"third_ear_index:{id(rows)}"
+    if key not in _cache:
+        _cache[key] = (0, {x["segment_id"]: x for x in rows})
+    return _cache[key][1]
 
 
 def audio_file(r: Run, sid: str, version: str) -> Path | None:

@@ -232,6 +232,7 @@ export async function segmentView(p, box, opts = {}) {
     x.prisma_auto_text && x.prisma_auto_text !== x.text && el("div", {}, el("label", {}, `Prisma ${(x.prisma_auto_model || "").replace("prisma-", "")} choosing the language itself: differences marked`, use(x.prisma_auto_text)),
       el("div.t", { lang: x.language }, diffWords(x.text, x.prisma_auto_text))),
     x.mms_text && el("div", {}, el("label", {}, "MMS, an independent model, hearing the audio on its own", use(x.mms_text)), el("div.t.mut", { lang: x.language }, diffWords(x.text, x.mms_text))),
+    x.ic_text && x.ic_text !== x.text && el("div", {}, el("label", {}, "IndicConformer, a third independent model (AI4Bharat), hearing the audio on its own", use(x.ic_text)), el("div.t.mut", { lang: x.language }, diffWords(x.text, x.ic_text))),
     x.supplied_text && x.label_source !== "supplied" && el("div", {}, el("label", {}, `Supplied transcript${x.supplied_source ? " from " + x.supplied_source : ""}: did not hold up (${(x.supplied_issues || []).map(reasonLabel).join(", ")})`),
       el("div.t", { lang: x.supplied_language || x.language }, diffWords(x.text, x.supplied_text))),
     x.language_check && el("div", {}, el("label", {}, `Read again in ${LANG[x.language_check.supplied] || x.language_check.supplied}, the transcript's stated language: audio score ${x.language_check.score_supplied} against ${x.language_check.score_detected}${x.language_check.switched ? ", so the language was switched" : ", not enough to switch"}`),
