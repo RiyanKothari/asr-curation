@@ -230,11 +230,11 @@ export async function segmentView(p, box, opts = {}) {
 
   const tierWord = { accept: "Accepted", review: "Needs a reviewer", reject: "Rejected" }[x.tier];
   const crumbs = el("div.crumbs", {}, review ? el("a", { href: "#/" }, "Overview") : el("a", { href: "#/segments" }, "Segments"), "/",
-    el("span.id", {}, x.segment_id), el("span", {}, `${LANG[x.language] || x.language} · ${fmt.s(x.duration_s)} · speaker ${x.speaker_id ?? "?"} · ${x.split || "not in a split"}`),
+    el("span.id", {}, x.segment_id), el("span", {}, `${LANG[x.language] || x.language} · ${fmt.s(x.duration_s)} · speaker ${x.speaker_id ?? "?"}${x.lid_prior && x.lid_prior !== x.language ? ` (speaks ${LANG[x.lid_prior] || x.lid_prior} in the rest of the call)` : ""} · ${x.split || "not in a split"}`),
     at >= 0 && el("span", { style: { marginLeft: "auto" } }, `${at + 1} of ${fmt.n(order.length)}${review ? " in the queue" : ""}`));
   const head = el("div", {}, crumbs,
     el("div.verdict", {}, el("span.tier." + x.tier, {}, tierWord), el("p", {}, why(x.tier_reason))),
-    x.issues && x.issues.length ? el("p.faint", { style: { marginTop: "4px" } }, `Also noted: ${x.issues.map(reasonLabel).join(", ")}`) : null);
+    (x.issues || []).filter((i) => i !== x.tier_reason).length ? el("p.faint", { style: { marginTop: "4px" } }, `Also noted: ${x.issues.filter((i) => i !== x.tier_reason).map(reasonLabel).join(", ")}`) : null);
 
   const nav = el("div.actions", {},
     play, verBtn,

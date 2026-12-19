@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from curate import audiosets
 
@@ -69,3 +70,41 @@ def test_phrase_pauses_are_not_speech():
     spans = seg_bench.speech_spans(x)
     assert len(spans) == 2                                     # the 0.5 s pause splits; the 0.1 s one is bridged
     assert abs(spans[0][1] - 1.0) < 0.02 and abs(spans[1][0] - 1.5) < 0.02
+
+
+def _voices(rng, centres, n, spread):
+    E = np.concatenate([c + spread * rng.standard_normal((n, len(c))) for c in centres])
+    return E / np.linalg.norm(E, axis=1, keepdims=True)
+
+
+def _drifting(seed, drift):
+    """Two voices, each drifting continuously over the call (mood, distance from the phone)."""
+    rng = np.random.default_rng(seed)
+    E = []
+    for _ in range(2):
+        c, d = rng.standard_normal(192), rng.standard_normal(192)
+        E.append(c + drift * np.linspace(0, 1, 120)[:, None] * d + 0.5 * rng.standard_normal((120, 192)))
+    E = np.concatenate(E)
+    return E / np.linalg.norm(E, axis=1, keepdims=True)
+
+
+def test_spectral_clustering_counts_two_drifting_voices_as_two():
+    from curate.segment import nme_sc
+    for seed in (1, 2, 3):
+        lab = nme_sc(_drifting(seed, 0.4), min_spk=2)
+        assert len(set(lab)) == 2 and len(set(lab[:120])) == 1 and len(set(lab[120:])) == 1
+
+
+@pytest.mark.xfail(strict=True, reason="known limit (docs/V2.md section 18): a voice whose two ends are 0.71 alike, "
+                                       "against 0.78 for neighbouring windows, is split in two")
+def test_a_voice_that_drifts_further_is_still_one_voice():
+    from curate.segment import nme_sc
+    assert len(set(nme_sc(_drifting(1, 0.6), min_spk=2))) == 2
+
+
+def test_a_conversation_is_never_one_voice():
+    from curate.segment import nme_sc
+    rng = np.random.default_rng(2)
+    E = _voices(rng, [rng.standard_normal(192)], 100, 0.3)
+    assert len(set(nme_sc(E, min_spk=1))) == 1
+    assert len(set(nme_sc(E, min_spk=2))) == 2

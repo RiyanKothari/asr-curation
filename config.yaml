@@ -17,7 +17,10 @@ segment:
   min_seg_s: 1.0
   max_seg_s: 20.0                 # training-friendly upper bound
   crosstalk_ratio_db: 12          # stereo: the other channel within this many dB while both are active = overlap
-  spk_threshold: 0.55             # cosine distance for merging speaker clusters (mono conversations)
+  spk_threshold: 0.55             # cosine distance for merging speaker clusters (mono conversations, spk_cluster: ahc)
+  spk_cluster: nme_sc             # voices counted from the whole recording's similarity graph (docs/V2.md section 18)
+  spk_min: 2                      # a conversation has at least two parties
+  spk_max: 8
 
 lid:
   model: speechbrain/lang-id-voxlingua107-ecapa

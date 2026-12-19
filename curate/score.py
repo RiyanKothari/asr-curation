@@ -68,6 +68,26 @@ def features(row: dict) -> dict:
     }
 
 
+def language_issues(row: dict) -> list[tuple[str, str]]:
+    """Is the language label safe to train on without a person?"""
+    issues = []
+    if row["language_conf"] < 0.6:
+        issues.append(("uncertain_language", "review"))
+    # The conversation overruled a turn that was sure of itself on its own (calibrated for its length): a real switch
+    # to another language is rare but costly (a transcript in the wrong language), so a person looks. Older runs
+    # without the flag keep the old rule.
+    held = row["lid_held"] if "lid_held" in row else row["lid_source"] == "speaker_prior" and row["lid_audio_conf"] > 0.8
+    if held:
+        issues.append(("language_switch", "review"))
+    # The other way round: the turn won against the rest of its speaker's conversation. Both models can agree and
+    # still be wrong together (a Hindi speaker's turns heard as Punjabi, and those turns then vouch for each other),
+    # and real switches are rare (2 of 1,504 long turns), so every one is checked by a person.
+    elif (row.get("lid_prior") and row["language"] != row["lid_prior"] and row.get("lid_prior_conf", 0) >= 0.6
+          and row["language"] != "en"):
+        issues.append(("against_speaker_language", "review"))
+    return issues
+
+
 def detect(row: dict, f: dict, cfg: dict) -> list[tuple[str, str]]:
     lo, hi = cfg["score"]["cps_range"]["default"]
     issues: list[tuple[str, str]] = []
@@ -125,14 +145,7 @@ def detect(row: dict, f: dict, cfg: dict) -> list[tuple[str, str]]:
         issues.append(("clipped_audio", "review"))
     if isinstance(row.get("snr_db"), (int, float)) and not math.isnan(row["snr_db"]) and row["snr_db"] < 6:
         issues.append(("low_snr", "review"))
-    if row["language_conf"] < 0.6:
-        issues.append(("uncertain_language", "review"))
-    # The conversation overruled a turn that was sure of itself on its own (calibrated for its length): a real switch
-    # to another language is rare but costly (a transcript in the wrong language), so a person looks. Older runs
-    # without the flag keep the old rule.
-    held = row["lid_held"] if "lid_held" in row else row["lid_source"] == "speaker_prior" and row["lid_audio_conf"] > 0.8
-    if held:
-        issues.append(("language_switch", "review"))
+    issues += language_issues(row)
     return issues
 
 

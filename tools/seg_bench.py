@@ -237,7 +237,7 @@ def main(n_calls: int, seed: int, merge: float | None, only: str, cluster: str =
     if merge is not None:
         sc["spk_merge"] = merge
     if cluster:
-        sc["spk_cluster"] = cluster
+        sc["spk_cluster"], sc["spk_min"] = cluster.split(":")[0], int(cluster.split(":")[1]) if ":" in cluster else 1
     spk = json.loads((ROOT / "runs" / "lidbench" / "fleurs_speakers.json").read_text(encoding="utf-8"))
     d = OUT / ("calls" if seed == 0 else f"calls_seed{seed}")
     tf = OUT / ("truth.jsonl" if seed == 0 else f"truth_seed{seed}.jsonl")
@@ -264,7 +264,7 @@ def main(n_calls: int, seed: int, merge: float | None, only: str, cluster: str =
         summary[route]["overlaps"] = int(sum(m["overlaps"]))
     out = {"calls": res, "summary": summary, "spk_merge": sc.get("spk_merge"), "spk_cluster": sc.get("spk_cluster"), "seed": seed}
     name = ("results.json" if seed == 0 and merge is None and not only and not cluster
-            else f"results_seed{seed}_{cluster or 'merge' + str(merge)}_{only or 'all'}.json")
+            else f"results_seed{seed}_{cluster.replace(':', '_min') or 'merge' + str(merge)}_{only or 'all'}.json")
     (OUT / name).write_text(json.dumps(out, indent=1), encoding="utf-8")
     print(json.dumps(summary, indent=1))
     return out

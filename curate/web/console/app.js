@@ -1,6 +1,6 @@
 // curate console: hash router, a safe element builder (data never goes through innerHTML), and the views.
 import { segmentView } from "./segment.js";
-import { audioSets, questions } from "./evidence.js";
+import { audioSets, questionPanels } from "./evidence.js";
 
 export const $ = (s, r = document) => r.querySelector(s);
 const main = $("#main");
@@ -83,6 +83,7 @@ export const WHY = {
   pii_not_locatable_in_audio: "The transcript holds a personal number that could not be located in the audio, so the clip cannot be released.",
   duplicate: "The same audio is already in the dataset.",
   mixed_script: "Part of the transcript is written in another Indian language's letters, as if the transcriber switched alphabets mid-sentence. A model cannot learn a word spelled in the wrong script, so a person rewrites it.",
+  against_speaker_language: "This turn is labelled in a different language from the rest of its speaker's conversation. Both models heard it that way, but real switches are rare and two models can share a mistake, so a person checks which language it really is.",
   language_switch: "On its own this turn sounds like another language than the rest of the speaker's conversation, and it is sure of itself. Real switches are rare, so it was kept in the conversation's language and sent to a person to check.",
   uncertain_language: "Neither the turn nor its conversation settles which language this is.",
 };
@@ -108,7 +109,9 @@ export async function segs(force = false) {
 
 // ── router ───────────────────────────────────────────────────────────────────────────────────────────────────────
 const routes = { "": overview, segments, segment: segmentView, review: (p, box) => segmentView(p, box, { review: true }), ingest,
-  trust, privacy, training, exports, sets: audioSets, questions };
+  trust, privacy, training, exports, sets: audioSets };
+// which assignment questions each page answers (evidence.js shows the measurements under the page)
+const QFOR = { "": [2, 6], segments: [1, 3], trust: [4, 5], exports: [7] };
 let cleanup = null;
 export function parse() {
   const [path, qs] = location.hash.replace(/^#\/?/, "").split("?");
@@ -126,7 +129,10 @@ export async function render() {
   main.replaceChildren(box);
   box.append(loading());
   const run = async () => {
-    try { box.replaceChildren(); cleanup = (await view(p, box)) || null; }
+    try {
+      box.replaceChildren(); cleanup = (await view(p, box)) || null;
+      if (QFOR[p.name] && routes[p.name] === view) questionPanels(QFOR[p.name], p.name).then((w) => box.isConnected && box.append(w)).catch(console.error);
+    }
     catch (e) { console.error(e); box.replaceChildren(failed(e, run)); }
   };
   await run();

@@ -337,7 +337,8 @@ def questions(r: Run) -> list[dict]:
     q = [
         {"n": 1, "q": "How would you segment long recordings with multiple speakers into suitable utterances?",
          "how": "Each file is measured first (bandwidth, channels, level). Stereo calls split by channel, with crosstalk "
-                "marked; mono calls use voice activity (Silero) and speaker clustering (ECAPA) to find who speaks when. "
+                "marked; mono calls use voice activity (Silero), speaker embeddings (ECAPA) and spectral clustering that counts "
+                "the voices from the whole recording (at least two in a conversation) to find who speaks when. "
                 "Utterances are cut at pauses, never cross a speaker change, and are kept between 1 and 20 s.",
          "evidence": [
              ev("Diarization error rate, synthetic two-speaker calls with known turns (mono / stereo)",
@@ -350,12 +351,16 @@ def questions(r: Run) -> list[dict]:
              ev("Overlapping speech flagged, mono / stereo",
                 f"{_pct(mono.get('overlaps_flagged', 0))} / {_pct(stereo.get('overlaps_flagged', 0))}" if mono else "not run", ["seg_bench"]),
              ev("Sample utterances between 1 and 20 s", _pct(sum(1 <= d <= 20.5 for d in dur) / n), ["calls"])],
-         "open": "The segmentation truth is synthetic (FLEURS voices taking turns); the sample itself has no reference."},
+         "open": "The segmentation truth is synthetic (FLEURS voices taking turns); the sample itself has no reference. "
+                 "A voice that drifts a lot over a call can still be split in two, and overlapping speech on one channel "
+                 "is flagged about one time in ten (docs/V2.md section 18). The sample's segments predate the new "
+                 "clustering: re-segmenting it would re-transcribe about 440 segments."},
         {"n": 2, "q": "How would you identify the language of each recording or segment, even for short utterances/turns?",
          "how": "VoxLingua107 hears the voice; Gnani's Prisma names the language it heard; each is weighed by what it has "
                 "earned at that clip length and, for Prisma, for that pair of languages. A short turn then joins its "
-                "speaker's other turns by Bayes, at the measured rate of real switches; a turn sure of itself but "
-                "overruled goes to a person.",
+                "speaker's other turns by Bayes, at the measured rate of real switches. Either way round, a turn labelled "
+                "against its conversation goes to a person: overruled but sure of itself, or winning against the rest of "
+                "the speaker's turns.",
          "evidence": [
              ev("Short clips heard alone, right / confidence claimed (1 s, 2 s, 3 s)",
                 ", ".join(f"{k} {_pct(v['after accuracy'])} / {_pct(v['after confidence'])}" for k, v in cal_b.items() if k in ("1s", "2s", "3s")),

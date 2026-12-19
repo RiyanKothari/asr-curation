@@ -131,3 +131,13 @@ def test_a_word_in_another_indian_script_sends_the_label_to_a_person():
     assert "mixed_script" not in latin["issues"]
     danda = score_row(seg(prisma_text=base["prisma_text"] + "।"), CFG)          # punctuation is not a letter
     assert "mixed_script" not in danda["issues"]
+
+
+def test_a_turn_labelled_against_its_speakers_language_goes_to_a_person():
+    from curate.score import language_issues
+    row = {"language": "pa", "language_conf": 0.88, "lid_prior": "hi", "lid_prior_conf": 0.85, "lid_held": False}
+    assert ("against_speaker_language", "review") in language_issues(row)
+    same = row | {"language": "hi"}
+    assert ("against_speaker_language", "review") not in language_issues(same)
+    english = row | {"language": "en"}                 # English inside Indian speech is common, not a switch
+    assert ("against_speaker_language", "review") not in language_issues(english)

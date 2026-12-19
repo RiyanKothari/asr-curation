@@ -17,7 +17,7 @@ python -m curate.cli serve --config config.yaml
 | **Self-test** | The exam each run sits: planted errors caught by kind, known-answer clips by phone-line type, and a reliability chart of the quality estimate. Below it, the line above which the estimate may accept a review segment on its own, with the precision measured per kind of label, and the table of review rounds (`curate loop`): decisions, hours accepted, queue size, promotions and Brier per round. |
 | **Redaction** | Every segment that had a personal number cut out, with where in the audio it was cut. |
 | **Training** | Each fine-tuning experiment: CER per selection, and which differences are significant. |
-| **Seven questions** | Each assignment question, how the pipeline answers it, and the measurements behind the answer, read from the run's files on load, with what is still open. |
+| **How this is measured** | Under Overview (questions 2 and 6), Segments (1 and 3), Self-test (4 and 5) and Exports (7, with the usability audit): each assignment question, how the pipeline answers it, and the measurements behind the answer, read from the run's files on load, with what is still open. |
 | **Audio sets** | Every set of audio the pipeline curates or is tested on: provenance, what it measures, the command that rebuilds it, its limits. Open one to play any clip with the truth, what each model said, and why it was right or wrong. Audio is served only for clips a set lists. |
 | **Exports** | NeMo tarred buckets, voice-grade manifests and every file in the dataset folder. |
 

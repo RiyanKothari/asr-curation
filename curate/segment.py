@@ -126,6 +126,50 @@ def stereo_turns(chans: dict[int, np.ndarray], fid: str, sc: dict) -> dict[int, 
     return out
 
 
+def _binarized(A: np.ndarray, p: int) -> np.ndarray:
+    """Keep each window's p most similar neighbours (1) and drop the rest (0), symmetrised."""
+    B = np.zeros_like(A)
+    np.put_along_axis(B, np.argsort(-A, axis=1)[:, :p], 1.0, axis=1)
+    return (B + B.T) / 2
+
+
+def _laplacian_eig(B: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    return np.linalg.eigh(np.diag(B.sum(1)) - B)
+
+
+def nme_sc(E: np.ndarray, max_spk: int = 8, est_n: int = 1000, seed: int = 0, min_spk: int = 1) -> np.ndarray:
+    """How many voices, and which window is whose, from the similarity structure of the whole recording rather than a
+    distance threshold: spectral clustering with the normalised maximum eigengap (Park et al., 2019, NME-SC).
+    For each neighbourhood size p, the graph keeping each window's p nearest windows is built; the eigengap of its
+    Laplacian says how many groups it falls into, and p is chosen where the largest gap is clearest relative to p.
+    The count is estimated on at most `est_n` windows (a 30-minute call has 2,400); the partition uses them all.
+    `min_spk`: a conversation has at least two parties, so an estimate of fewer is raised to it (without the floor,
+    3 of 48 test calls had their two voices merged into one; searching for the gap from two up instead found 7 voices
+    in one development call; docs/V2.md section 18)."""
+    from sklearn.cluster import KMeans
+    n = len(E)
+    if n < 6:
+        return np.zeros(n, int)
+    rng = np.random.default_rng(seed)
+    sub = np.sort(rng.choice(n, est_n, replace=False)) if n > est_n else np.arange(n)
+    A = np.clip(E[sub] @ E[sub].T, 0, None)
+    m = len(sub)
+    best = None
+    for p in sorted({int(v) for v in np.linspace(2, max(3, m // 4), 20)}):
+        lam, _ = _laplacian_eig(_binarized(A, p))
+        gaps = np.diff(lam[: max_spk + 1])
+        g = gaps.max() / (lam[-1] + 1e-10)
+        if best is None or p / max(g, 1e-10) < best[0]:
+            best = (p / max(g, 1e-10), p, int(gaps.argmax()) + 1)
+    _, p, k = best
+    k = max(k, min_spk)
+    if k == 1:
+        return np.zeros(n, int)
+    A = np.clip(E @ E.T, 0, None)
+    _, vec = _laplacian_eig(_binarized(A, max(2, round(p * n / m))))
+    return KMeans(k, n_init=10, random_state=seed).fit_predict(vec[:, :k])
+
+
 def mono_turns(x: np.ndarray, fid: str, sc: dict) -> list[Turn]:
     from sklearn.cluster import AgglomerativeClustering
     regs = speech_regions(x, sc)
@@ -157,8 +201,11 @@ def mono_turns(x: np.ndarray, fid: str, sc: dict) -> list[Turn]:
         embs.append(em)
     E = np.concatenate(embs)
     E /= np.linalg.norm(E, axis=1, keepdims=True) + 1e-9
-    labels = AgglomerativeClustering(n_clusters=None, metric="cosine", linkage="average",
-                                     distance_threshold=sc["spk_threshold"]).fit_predict(E)
+    if sc.get("spk_cluster") == "nme_sc":
+        labels = nme_sc(E, sc.get("spk_max", 8), min_spk=sc.get("spk_min", 1))
+    else:
+        labels = AgglomerativeClustering(n_clusters=None, metric="cosine", linkage="average",
+                                         distance_threshold=sc["spk_threshold"]).fit_predict(E)
     # tiny clusters (< 3% of windows) are usually noise or overlap: fold them into the nearest big one
     ids, counts = np.unique(labels, return_counts=True)
     big = ids[counts >= max(3, 0.03 * len(labels))] if (counts >= max(3, 0.03 * len(labels))).any() else ids[[counts.argmax()]]

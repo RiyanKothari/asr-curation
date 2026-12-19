@@ -24,7 +24,7 @@ from .training import assign_splits, find_duplicates, sampling_weights, text_nor
 
 FIELDS = [  # the metadata kept per segment (question 7), in reading order
     "segment_id", "audio_filepath", "duration_s", "sample_rate", "text", "language", "language_conf", "lid_source",
-    "lid_audio", "lid_audio_conf", "lid_top3", "lid_witnesses", "lid_fusion", "lid_turn", "lid_turn_conf", "lid_held", "speaker_id", "channel", "file_id", "start_s", "end_s", "route",
+    "lid_audio", "lid_audio_conf", "lid_top3", "lid_witnesses", "lid_fusion", "lid_turn", "lid_turn_conf", "lid_held", "lid_prior", "lid_prior_conf", "speaker_id", "channel", "file_id", "start_s", "end_s", "route",
     "source_path", "source_sha256", "orig_sample_rate", "effective_bandwidth_hz", "snr_db", "rms_dbfs", "clipped_frac",
     "overlap_frac", "speaker_ambiguity", "source_flags", "prisma_text", "prisma_model", "mms_text", "fit_prisma",
     "unexplained_speech_s", "weakest_word", "word_check", "lid_prisma", "lid_agree", "prisma_auto_text",
@@ -64,7 +64,7 @@ def run(r: Run) -> list[dict]:
         # turn is in: any of these, as the headline reason or as any other issue, waits for a person
         keep_for_people = {"mixed_script", "number_contested", "number_not_heard", "unverified_number", "versions_disagree_on_number",
                            "supplied_transcript_suspect", "word_not_heard", "pii_not_locatable_in_audio",
-                           "language_switch"}
+                           "language_switch", "against_speaker_language"}
         for x in final:
             if x["tier"] == "review" and (x.get("p_good") or 0) >= promo["threshold"] \
                     and not keep_for_people & ({x["tier_reason"]} | set(x.get("issues") or [])):
