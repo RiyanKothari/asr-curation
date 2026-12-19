@@ -309,7 +309,7 @@ def two_readings(pair: list[str]) -> None:
         print(f"two readings {lang}: {len(need)} windows", flush=True)
 
 
-def context_eval(items: list[dict], P_new: np.ndarray, P_old: np.ndarray, lc: dict) -> dict:
+def context_eval(items: list[dict], P_new: np.ndarray, P_old: np.ndarray, lc: dict, by_lang: bool = False) -> dict:
     """The turn inside its conversation, both ways round:
       own:      the conversation is in the turn's own language (the common case);
       switched: the turn is in another Indian language than its conversation (a real clip given another speaker's
@@ -362,7 +362,7 @@ def context_eval(items: list[dict], P_new: np.ndarray, P_old: np.ndarray, lc: di
                 spk = np.eye(len(LANGS))[LANGS.index(it["true_lang"] if setting == "own" else other)]
             if spk is None:
                 continue
-            key = f"{it['source']} {it['dur']:g}s"
+            key = f"{it['source']} {it['true_lang']} {it['dur']:g}s" if by_lang else f"{it['source']} {it['dur']:g}s"
             res[key][f"before {setting}"].append(before(P_old[n], spk, it["dur"]) == y)
             a = after(P_new[n], spk, it["dur"])
             res[key][f"after {setting}"].append(a == y)
