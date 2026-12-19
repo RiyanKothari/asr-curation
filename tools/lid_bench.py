@@ -67,7 +67,7 @@ def window(x: np.ndarray, d: float, rng: random.Random, sr: int = 16000) -> np.n
     return None
 
 
-def call_windows(per_lang: int, rng: random.Random) -> list[dict]:
+def call_windows(per_lang: int, rng: random.Random, exclude: set | None = None) -> list[dict]:
     rows = list(read_jsonl(SAMPLE / "02_lid.jsonl"))
     byf = defaultdict(Counter)
     for r in rows:
@@ -76,7 +76,8 @@ def call_windows(per_lang: int, rng: random.Random) -> list[dict]:
     maj = {f: c.most_common(1)[0][0] for f, c in byf.items()}
     cand = defaultdict(lambda: defaultdict(list))
     for r in rows:
-        if r["duration_s"] >= 4 and r["file_id"] in maj and r["language"] == maj[r["file_id"]] == r["lid_prisma"]:
+        if r["duration_s"] >= 4 and r["file_id"] in maj and r["language"] == maj[r["file_id"]] == r["lid_prisma"] \
+                and r["segment_id"] not in (exclude or set()):
             cand[r["language"]][r["speaker_id"]].append(r)
     out = []
     for lang, by_spk in sorted(cand.items()):
@@ -130,6 +131,15 @@ def add(langs: list[str], per_lang: int, seed: int) -> None:
     new = fleurs_windows(per_lang, random.Random(seed + 1), [l for l in langs if l not in have])
     witnesses(new, start=len(old))
     write_jsonl(OUT / "windows.jsonl", old + new)
+
+
+def fresh(per_lang: int, seed: int) -> None:
+    """Call windows from parent segments the benchmark never used, for a confirmatory test (docs/V2.md section 13).
+    Written to runs/lidbench/fresh_windows.jsonl, never mixed into the benchmark."""
+    used = {i["parent"] for i in read_jsonl(OUT / "windows.jsonl") if i["source"] == "call"}
+    items = call_windows(per_lang, random.Random(seed + 101), exclude=used)
+    witnesses(items, start=100000)
+    write_jsonl(OUT / "fresh_windows.jsonl", items)
 
 
 def witnesses(items: list[dict], start: int) -> None:
@@ -309,6 +319,76 @@ def two_readings(pair: list[str]) -> None:
         print(f"two readings {lang}: {len(need)} windows", flush=True)
 
 
+def switch_flags(items: list[dict], P: np.ndarray, lc: dict, seed: int = 0) -> list[dict]:
+    """Each call window in its own conversation and in another-language speaker's: whether the conversation holds it,
+    how sure it was alone, and how much more Prisma's words sound like its own guess than the speaker's language."""
+    from curate.lid import conversation_prior
+    rows = list(read_jsonl(SAMPLE / "02_lid.jsonl"))
+    by_spk = defaultdict(list)
+    for r in rows:
+        by_spk[r["speaker_id"]].append(r)
+
+    def spk_dist(spk, exclude):
+        v = np.zeros(len(LANGS))
+        for r in by_spk[spk]:
+            if r["segment_id"] != exclude and r["duration_s"] >= lc["short_s"]:
+                v[LANGS.index(r["language"])] += r["duration_s"]
+        return v / v.sum() if v.sum() else None
+    spk_by_lang = defaultdict(set)
+    for it in items:
+        spk_by_lang[it["true_lang"]].add(it["speaker_id"])
+    rng, out = random.Random(seed), []
+    for n, it in enumerate(items):
+        y = LANGS.index(it["true_lang"])
+        for own in (True, False):
+            spk = spk_dist(it["speaker_id"], it["parent"]) if own else spk_dist(
+                rng.choice(sorted(s for l, ss in spk_by_lang.items() if l != it["true_lang"] for s in ss)), None)
+            if spk is None:
+                continue
+            fin, mine = int((P[n] * conversation_prior(spk, LANGS, lc)).argmax()), int(P[n].argmax())
+            out.append({"own": own, "held": fin != mine, "conf": float(P[n][mine]), "right": fin == y,
+                        "margin": (it["lex"].get(LANGS[mine], 0) - it["lex"].get(LANGS[fin], 0)) / max(it["lex_n"], 1),
+                        "lang": it["true_lang"], "conv": it["file_id"]})
+    return out
+
+
+def confirm_gate() -> None:
+    """The pre-registered test (docs/V2.md section 13) on fresh windows, with the committed weights."""
+    import yaml
+    from curate import lidfuse
+    lc = yaml.safe_load(open(ROOT / "config.yaml", encoding="utf-8"))["lid"]
+    W = lidfuse.load()
+    items = [i for i in read_jsonl(OUT / "fresh_windows.jsonl") if not i["prisma_text"].startswith("__error__")]
+    F = lidfuse.channels(items, LANGS, tuple(W["witnesses"]), W["prisma_confusion"])
+    P = lidfuse.posterior(F, np.array([i["dur"] for i in items]), np.array(W["weights"]))
+    R = switch_flags(items, P, lc)
+    own = np.array([r["own"] for r in R]); held = np.array([r["held"] for r in R]); conf = np.array([r["conf"] for r in R])
+    mg = np.array([r["margin"] for r in R]); right = np.array([r["right"] for r in R]); g = np.array([r["conv"] for r in R])
+    lang = np.array([r["lang"] for r in R])
+
+    def metrics(idx, tau, m):
+        f = held[idx] & (conf[idx] >= tau) & (mg[idx] >= m)
+        return f[own[idx]].mean(), np.mean(right[idx][~own[idx]] | f[~own[idx]])
+    rule, gate = (0.7, -np.inf), (0.5, 0.1)
+    allx = np.arange(len(R))
+    ug = np.unique(g); gi = {u: np.flatnonzero(g == u) for u in ug}; rs = np.random.default_rng(0)
+    d = []
+    for _ in range(2000):
+        idx = np.concatenate([gi[u] for u in rs.choice(ug, len(ug))])
+        a, b = metrics(idx, *rule), metrics(idx, *gate)
+        d.append((b[0] - a[0], b[1] - a[1]))
+    d = np.array(d)
+    a, b = metrics(allx, *rule), metrics(allx, *gate)
+    rev_ci, sw_ci = np.percentile(d[:, 0], [2.5, 97.5]), np.percentile(d[:, 1], [2.5, 97.5])
+    res = {"windows": len(items), "conversations": len(ug), "own_reviewed": [round(a[0], 4), round(b[0], 4)],
+           "own_reviewed_change_ci95": rev_ci.round(4).tolist(), "switches_right_or_reviewed": [round(a[1], 4), round(b[1], 4)],
+           "switches_change_ci95": sw_ci.round(4).tolist(),
+           "gujarati_own_reviewed": [round(metrics(np.flatnonzero(lang == "gu"), *x)[0], 4) for x in (rule, gate)],
+           "ship": bool(sw_ci[0] > 0 and rev_ci[1] < 0.01)}
+    (OUT / "confirm_gate.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+    print(json.dumps(res, indent=1))
+
+
 def context_eval(items: list[dict], P_new: np.ndarray, P_old: np.ndarray, lc: dict, by_lang: bool = False) -> dict:
     """The turn inside its conversation, both ways round:
       own:      the conversation is in the turn's own language (the common case);
@@ -439,6 +519,8 @@ if __name__ == "__main__":
     ap.add_argument("--add", default="", help="comma-separated FLEURS dev languages to append, e.g. pa,hi")
     ap.add_argument("--pair-ears", default="", help="e.g. pa,hi: both ears on every window")
     ap.add_argument("--two-readings", default="", help="e.g. pa,hi: Prisma forced into each, aligned by MMS")
+    ap.add_argument("--fresh", type=int, default=0, help="N new parents per call language, for a confirmatory test")
+    ap.add_argument("--confirm-gate", action="store_true")
     ap.add_argument("--embed", action="store_true")
     ap.add_argument("--pool", action="store_true")
     ap.add_argument("--per-lang", type=int, default=50)
@@ -450,6 +532,10 @@ if __name__ == "__main__":
         add(a.add.split(","), a.per_lang, a.seed)
     if a.mms:
         mms_stage()
+    if a.fresh:
+        fresh(a.fresh, a.seed)
+    if a.confirm_gate:
+        confirm_gate()
     if a.pair_ears:
         pair_ears(a.pair_ears.split(","))
     if a.two_readings:
