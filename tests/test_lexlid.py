@@ -60,3 +60,25 @@ def test_prisma_vote_is_worth_what_it_earned_for_that_pair():
     assert C[1, 0] > 0.15                       # Gujarati heard as Hindi is common
     assert C[0, 0] / C[1, 0] < 6                # so "Hindi" from Prisma is weak evidence against Gujarati
     assert abs(C[2].sum() - 1) < 1e-3 and C[2, 2] > 0.8      # no Tamil audio: the pooled behaviour
+
+
+def test_retrained_head_learns_separable_voices_and_fills_unlearned_languages():
+    rng = np.random.default_rng(0)
+    E = np.concatenate([rng.normal(0, 1, (60, 8)) + 3 * np.eye(8)[0], rng.normal(0, 1, (60, 8)) + 3 * np.eye(8)[1]])
+    lab = ["pa"] * 60 + ["hi"] * 60
+    head = lidfuse.train_head(E, lab, C=1.0)
+    lp = lidfuse.head_logp(E[[0, 60]], head, ["hi", "pa", "ta"])
+    assert lp[0].argmax() == 1 and lp[1].argmax() == 0
+    assert np.allclose(lp[:, 2], lp[:, :2].min(1))           # Tamil never learned: as unlikely as the least likely
+    F = lidfuse.channels([{"head_logp": lp[0]}], ["hi", "pa", "ta"], ("head",))
+    assert abs(np.exp(F[0, :, 0]).sum() - 1) < 1e-6          # renormalised over the allowed languages
+
+
+def test_voxlingua_vote_confusion_counts_its_top_language():
+    langs = ["hi", "pa"]
+    items = ([{"true_lang": "pa", "vox_logp": [-0.1, -2.0]}] * 30 + [{"true_lang": "pa", "vox_logp": [-2.0, -0.1]}] * 70
+             + [{"true_lang": "hi", "vox_logp": [-0.1, -2.0]}] * 98 + [{"true_lang": "hi", "vox_logp": [-2.0, -0.1]}] * 2)
+    C = np.exp(np.array(lidfuse.confusion(items, langs, who="vox")))
+    assert 0.25 < C[1, 0] < 0.35 and C[0, 0] > 0.95       # VoxLingua says Hindi for 30% of Punjabi
+    F = lidfuse.channels(items[:1], langs, ("vox_cm",), vcm=lidfuse.confusion(items, langs, who="vox"))
+    assert np.allclose(F[0, :, 0], np.log(C[:, 0]))          # a "Hindi" vote is read through that column

@@ -3,15 +3,21 @@
   vox      VoxLingua: the sound of the voice (log-probabilities over the allowed languages)
   prisma   Prisma's own detected language (indic-auto): a single vote
   ear      MMS heard through each language's adapter: how sure each language's ear is (mean best-frame log-prob)
+  vox_cm   VoxLingua's top language as a single vote, worth its measured confusion for that pair (like prisma_cm)
+  head     VoxLingua's voice embedding read by a language head retrained on the run's own long turns and FLEURS. It
+           looked like +5 points until FLEURS speakers were kept apart (its dev and test splits share voices): then
+           +0.7, inside noise, and 36% on a Punjabi voice it had not heard. It learns voices, not languages.
   sounds   what MMS wrote, read for its sounds (curate/lexlid.py) by every language's sound model. MMS is a CTC
            model with no language model, so it writes roughly what it hears; Prisma, which has one, writes Hindi
            words when it decides a clip is Hindi, so its own words cannot overrule it (measured: tools/lid_bench.py).
+Only vox and prisma_cm are used: every other witness was measured and earned nothing (the ablation is in
+curate/lid_weights.json; docs/V2.md sections 11-12).
 
 score(l) = Σ_k w_k(d) · feature_k(l),   w_k(d) = base_k + slope_k · log(d / 2 s)
 
 The weights are fitted by maximum likelihood on the short-clip benchmark (windows cut from real speech whose language
-is known) and checked by cross-validation grouped by conversation, so no clip is scored by weights that saw its own
-call. They go to curate/lid_weights.json with what they measured; the language-ID stage uses them when present.
+is known) and checked by cross-validation grouped by conversation (and, for FLEURS, by speaker: tools/fleurs_speakers.py),
+so no clip is scored by weights that saw its own call or its own voice. They go to curate/lid_weights.json with what they measured; the language-ID stage uses them when present.
 """
 
 from __future__ import annotations
@@ -43,16 +49,24 @@ def candidates(vox_logp, prisma_code, langs: list[str], k: int = 3) -> list[str]
     return order + [prisma_code] if prisma_code in langs and prisma_code != "en" and prisma_code not in order else order
 
 
-def confusion(items: list[dict], langs: list[str], alpha: float = 1.0) -> list[list[float]]:
-    """log P(Prisma says c | the clip is in l), from benchmark windows: Prisma's vote is worth what it has earned for
-    that pair (it says Hindi for 20% of short Gujarati clips but for under 1% of Tamil ones). Languages with no
+def vote(i: dict, langs: list[str], who: str) -> str | None:
+    """A witness's single call: Prisma's detected language, or VoxLingua's top language."""
+    if who == "vox":
+        return langs[int(np.argmax(i["vox_logp"]))]
+    return i.get("prisma_code")
+
+
+def confusion(items: list[dict], langs: list[str], alpha: float = 1.0, who: str = "prisma") -> list[list[float]]:
+    """log P(the witness says c | the clip is in l), from benchmark windows: a vote is worth what it has earned for
+    that pair (Prisma says Hindi for 20% of short Gujarati clips but for under 1% of Tamil ones). Languages with no
     benchmark audio get the pooled average behaviour."""
     L = len(langs)
     C = np.full((L, L), alpha)
     seen = np.zeros(L, bool)
     for i in items:
-        if i.get("prisma_code") in langs:
-            C[langs.index(i["true_lang"]), langs.index(i["prisma_code"])] += 1
+        c = vote(i, langs, who)
+        if c in langs:
+            C[langs.index(i["true_lang"]), langs.index(c)] += 1
             seen[langs.index(i["true_lang"])] = True
     P = C / C.sum(1, keepdims=True)
     if seen.any():
@@ -62,7 +76,7 @@ def confusion(items: list[dict], langs: list[str], alpha: float = 1.0) -> list[l
     return np.log(P).round(4).tolist()
 
 
-def channels(items: list[dict], langs: list[str], names: tuple[str, ...], cm=None) -> np.ndarray:
+def channels(items: list[dict], langs: list[str], names: tuple[str, ...], cm=None, vcm=None) -> np.ndarray:
     """[n, L, K] features for the named witnesses, from benchmark rows or pipeline rows alike. `cm` is Prisma's
     confusion (see `confusion`), needed by the "prisma_cm" witness."""
     from . import lexlid
@@ -76,6 +90,11 @@ def channels(items: list[dict], langs: list[str], names: tuple[str, ...], cm=Non
             M = np.asarray(cm)
             out.append(np.array([M[:, langs.index(i["prisma_code"])] if i.get("prisma_code") in langs
                                  else np.zeros(len(langs)) for i in items]))
+        elif k == "vox_cm":
+            M = np.asarray(vcm)
+            out.append(np.array([M[:, langs.index(vote(i, langs, "vox"))] for i in items]))
+        elif k == "head":
+            out.append(logsoftmax(np.array([i["head_logp"] for i in items])))
         elif k == "words":
             out.append(rel(np.array([[i["lex"].get(l, 0.0) for l in langs] for i in items])))
         elif k == "ear":
@@ -92,6 +111,29 @@ def channels(items: list[dict], langs: list[str], names: tuple[str, ...], cm=Non
         else:
             raise ValueError(k)
     return np.stack(out, axis=2)
+
+
+def train_head(E: np.ndarray, labels, C: float = 0.03) -> dict:
+    """Multinomial logistic regression on standardised embeddings, every language weighed equally."""
+    from sklearn.linear_model import LogisticRegression
+    mu, sd = E.mean(0), E.std(0) + 1e-6
+    clf = LogisticRegression(C=C, max_iter=3000, class_weight="balanced").fit((E - mu) / sd, labels)
+    W, b = clf.coef_, clf.intercept_
+    if len(clf.classes_) == 2:                  # binary: one row; softmax over (-z/2, z/2) is the same sigmoid
+        W, b = np.vstack([-W / 2, W / 2]), np.array([-b[0] / 2, b[0] / 2])
+    return {"classes": [str(c) for c in clf.classes_], "mean": np.round(mu, 5).tolist(), "scale": np.round(sd, 5).tolist(),
+            "coef": np.round(W, 5).tolist(), "intercept": np.round(b, 5).tolist(), "C": C}
+
+
+def head_logp(E: np.ndarray, head: dict, langs: list[str]) -> np.ndarray:
+    """[n, L] log-probabilities from a trained head; a language it never learned is as unlikely as its least likely."""
+    Z = (np.asarray(E) - np.array(head["mean"])) / np.array(head["scale"])
+    lp = logsoftmax(Z @ np.array(head["coef"]).T + np.array(head["intercept"]))
+    M = np.full((len(Z), len(langs)), np.nan)
+    for j, c in enumerate(head["classes"]):
+        if c in langs:
+            M[:, langs.index(c)] = lp[:, j]
+    return np.where(np.isnan(M), np.nanmin(M, 1, keepdims=True), M)
 
 
 def scores(F: np.ndarray, dur: np.ndarray, w: np.ndarray) -> np.ndarray:
@@ -144,7 +186,8 @@ def cv_posterior(items: list[dict], langs: list[str], use: tuple[str, ...], k: i
     for f in range(k):
         tr, te = np.flatnonzero(fold != f), np.flatnonzero(fold == f)
         cm = confusion([items[i] for i in tr], langs) if "prisma_cm" in use else None
-        F = channels(items, langs, use, cm)
+        vcm = confusion([items[i] for i in tr], langs, who="vox") if "vox_cm" in use else None
+        F = channels(items, langs, use, cm, vcm)
         P[te] = posterior(F[te], dur[te], fit(F[tr], dur[tr], y[tr]))
     return P
 
@@ -160,7 +203,7 @@ def paired_gain(a_ok: np.ndarray, b_ok: np.ndarray, groups: list[str], n: int = 
 
 
 def fit_and_eval(items: list[dict], langs: list[str], use: tuple[str, ...], ablate: list[tuple[str, ...]] = (),
-                 verbose: bool = False, save: bool = True) -> dict:
+                 verbose: bool = False, save: bool = True, extra: dict | None = None) -> dict:
     import yaml
     lc = yaml.safe_load(open(ROOT / "config.yaml", encoding="utf-8"))["lid"]
     items = [i for i in items if not i["prisma_text"].startswith("__error__")]
@@ -169,16 +212,17 @@ def fit_and_eval(items: list[dict], langs: list[str], use: tuple[str, ...], abla
     groups = [i["file_id"] for i in items]
     src = np.array([i["source"] for i in items])
     pred = {"today": today(items, langs, lc.get("voxlingua_temperature", 1.0), lc.get("prisma_auto_acc", 0.9)).argmax(1)}
-    for k in sorted({c for u in [use, *ablate] for c in u} - {"prisma_cm"}):
+    for k in sorted({c for u in [use, *ablate] for c in u} - {"prisma_cm", "vox_cm"}):
         pred[f"{k} alone"] = channels(items, langs, (k,))[:, :, 0].argmax(1)
     for u in [*ablate, use]:
         pred["+".join(u)] = cv_posterior(items, langs, u).argmax(1)
     best = "+".join(use)
     cm = confusion(items, langs) if "prisma_cm" in use else None
-    F = channels(items, langs, use, cm)
+    vcm = confusion(items, langs, who="vox") if "vox_cm" in use else None
+    F = channels(items, langs, use, cm, vcm)
     w_all = fit(F, dur, y)
     res = {"n": len(items), "witnesses": list(use), "weights": np.round(w_all, 4).tolist(), "accuracy": {},
-           "prisma_confusion": cm}
+           "prisma_confusion": cm, "vox_confusion": vcm}
     res["overall"] = {k: round(float(np.mean(p == y)), 3) for k, p in pred.items()}
     for s in ("call", "fleurs"):
         for d in sorted(set(dur)):
@@ -193,18 +237,27 @@ def fit_and_eval(items: list[dict], langs: list[str], use: tuple[str, ...], abla
     res["confusions"] = {name: {f"{langs[a]}->{langs[b]}": int(n) for (a, b), n in
                                 Counter(zip(y[pred[name] != y], pred[name][pred[name] != y])).most_common(10)}
                          for name in ("today", best)}
-    tm = src == "fleurs"
-    res["tamil_malayalam"] = {name: {"accuracy": round(float(np.mean(pred[name][tm] == y[tm])), 3),
+    tl = np.array([i["true_lang"] for i in items])
+    tm = (src == "fleurs") & np.isin(tl, ["ta", "ml"])
+    res["tamil_malayalam"] = {name: {"accuracy": round(float(np.mean(pred[name][tm] == y[tm])), 3), "n": int(tm.sum()),
                                      "ta->ml": int(np.sum((y[tm] == langs.index("ta")) & (pred[name][tm] == langs.index("ml")))),
                                      "ml->ta": int(np.sum((y[tm] == langs.index("ml")) & (pred[name][tm] == langs.index("ta"))))}
                               for name in ("today", best)}
+    pa, hi = langs.index("pa"), langs.index("hi")
+    if (y == pa).any():
+        res["punjabi_hindi"] = {name: {"punjabi_right": round(float(np.mean(pred[name][y == pa] == pa)), 3),
+                                       "punjabi_as_hindi": round(float(np.mean(pred[name][y == pa] == hi)), 3),
+                                       "hindi_as_punjabi": round(float(np.mean(pred[name][y == hi] == pa)), 3),
+                                       "anything_else_as_punjabi": round(float(np.mean(pred[name][y != pa] == pa)), 4),
+                                       "n_punjabi": int((y == pa).sum()), "n_hindi": int((y == hi).sum())}
+                                for name in ("today", "+".join(ablate[0]) if ablate else best, best)}
     if verbose:
         print(json.dumps(res, indent=1, ensure_ascii=False))
     if save:
         WEIGHTS.write_text(json.dumps({"witnesses": list(use), "weights": res["weights"], "langs": langs,
-                                       "prisma_confusion": cm,
-                                       "measured": {k: v for k, v in res.items() if k not in ("weights", "witnesses", "prisma_confusion")},
-                                       "how": "tools/lid_bench.py --build --mms --eval; cross-validated by conversation (5 folds)"},
+                                       "prisma_confusion": cm, "vox_confusion": vcm, **(extra or {}),
+                                       "measured": {k: v for k, v in res.items() if k not in ("weights", "witnesses", "prisma_confusion", "vox_confusion")},
+                                       "how": "tools/lid_bench.py --build --add pa,hi --embed --pool --eval; cross-validated by conversation (5 folds)"},
                                       indent=1, ensure_ascii=False), encoding="utf-8")
     return res
 
