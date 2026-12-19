@@ -79,7 +79,26 @@ def speech_spans(x: np.ndarray, db: float = 35, bridge: float = 0.3) -> list[lis
     return spans
 
 
-def build_call(k: int, rng: random.Random, spk: dict, out: Path) -> dict:
+_CENT: dict = {}
+
+
+def voice_centroid(v: str, files: list[Path]) -> np.ndarray:
+    """A FLEURS voice's mean speaker embedding (up to 10 recordings), to check two voices are really two people."""
+    if v not in _CENT:
+        import torch
+        m = seg.speaker_model()
+        E = []
+        for p in sorted(files)[:10]:
+            x = load16(p)[: 8 * SR]
+            with torch.no_grad():
+                e = m.encode_batch(torch.from_numpy(x).unsqueeze(0)).squeeze().cpu().numpy()
+            E.append(e / np.linalg.norm(e))
+        c = np.mean(E, 0)
+        _CENT[v] = c / np.linalg.norm(c)
+    return _CENT[v]
+
+
+def build_call(k: int, rng: random.Random, spk: dict, out: Path, distinct: float = 0.0) -> dict:
     lang = LANGS[k % len(LANGS)]
     files = defaultdict(list)
     for d in ("dev", "test"):
@@ -88,6 +107,11 @@ def build_call(k: int, rng: random.Random, spk: dict, out: Path) -> dict:
                 files[spk[p.stem]].append(p)
     voices = [v for v, fs in files.items() if len(fs) >= 8]
     a, b = rng.sample(sorted(voices), 2)
+    # FLEURS voices are themselves clusters (tools/fleurs_speakers.py); two clusters can be one person (measured: two
+    # pairs 0.13 apart, against a median 0.78 between different voices). With `distinct`, a pair must be at least that
+    # far apart, the line fleurs_speakers.py uses to call two recordings different voices.
+    while distinct and 1 - float(voice_centroid(a, files[a]) @ voice_centroid(b, files[b])) < distinct:
+        a, b = rng.sample(sorted(voices), 2)
     n_turns = rng.randint(8, 12)
     track = {a: np.zeros(0, np.float32), b: np.zeros(0, np.float32)}
     t, turns = 0.6, []
@@ -179,7 +203,11 @@ def score(truth: dict, utts: list, flags: list, dur: float) -> dict:
         p, q = truth["turns"][i - 1], truth["turns"][i]
         if q["start"] < p["end"] - 0.1:
             ov.append(any(f and u[0] < p["end"] and u[1] > q["start"] for u, f in zip(utts, flags)))
-    return {"der": round(float(der), 4), "miss": round(float(miss / max(speech.sum(), 1)), 4),
+    ov_spans = [(max(truth["turns"][i - 1]["start"], truth["turns"][i]["start"]), min(truth["turns"][i - 1]["end"], truth["turns"][i]["end"]))
+                for i in range(1, len(truth["turns"])) if truth["turns"][i]["start"] < truth["turns"][i - 1]["end"] - 0.1]
+    fl = [u for u, f in zip(utts, flags) if f]
+    flag_prec = (float(np.mean([any(u[0] < b and u[1] > a for a, b in ov_spans) for u in fl])) if fl else None)
+    return {"der": round(float(der), 4), "overlap_flag_precision": None if flag_prec is None else round(flag_prec, 4), "miss": round(float(miss / max(speech.sum(), 1)), 4),
             "false_alarm": round(float(fa / max(speech.sum(), 1)), 4), "confusion": round(float(conf / max(speech.sum(), 1)), 4),
             "purity": round(float(sum(p * w for p, w in pur) / max(sum(w for _, w in pur), 1)), 4),
             "pure_utterances": round(float(np.mean([p >= 0.95 for p, _ in pur])), 4) if pur else None,
@@ -202,12 +230,14 @@ def run_routes(c: dict, sc: dict, d: Path) -> dict:
     return out
 
 
-def main(n_calls: int, seed: int, merge: float | None, only: str) -> dict:
+def main(n_calls: int, seed: int, merge: float | None, only: str, cluster: str = "", distinct: float = 0.0) -> dict:
     """seed 0 is the shipped set (calls/, results.json); other seeds are fresh calls for a confirmatory test."""
     import yaml
     sc = yaml.safe_load(open(ROOT / "config.yaml", encoding="utf-8"))["segment"]
     if merge is not None:
         sc["spk_merge"] = merge
+    if cluster:
+        sc["spk_cluster"] = cluster
     spk = json.loads((ROOT / "runs" / "lidbench" / "fleurs_speakers.json").read_text(encoding="utf-8"))
     d = OUT / ("calls" if seed == 0 else f"calls_seed{seed}")
     tf = OUT / ("truth.jsonl" if seed == 0 else f"truth_seed{seed}.jsonl")
@@ -215,7 +245,7 @@ def main(n_calls: int, seed: int, merge: float | None, only: str) -> dict:
         calls = list(read_jsonl(tf))
     else:
         rng = random.Random(seed)
-        calls = [build_call(k, rng, spk, d) for k in range(n_calls)]
+        calls = [build_call(k, rng, spk, d, distinct) for k in range(n_calls)]
         write_jsonl(tf, calls)
     if only:
         a, b = (int(v) for v in only.split("-"))
@@ -232,8 +262,9 @@ def main(n_calls: int, seed: int, merge: float | None, only: str) -> dict:
         summary[route] = {k: round(float(np.mean(v)), 4) for k, v in m.items() if v and k not in ("overlaps", "utterances", "short_utterances")}
         summary[route]["speakers_right"] = round(float(np.mean([x[f"{route}_speakers_found"] == 2 for x in res])), 4)
         summary[route]["overlaps"] = int(sum(m["overlaps"]))
-    out = {"calls": res, "summary": summary, "spk_merge": sc.get("spk_merge"), "seed": seed}
-    name = "results.json" if seed == 0 and merge is None and not only else f"results_seed{seed}_merge{merge}_{only or 'all'}.json"
+    out = {"calls": res, "summary": summary, "spk_merge": sc.get("spk_merge"), "spk_cluster": sc.get("spk_cluster"), "seed": seed}
+    name = ("results.json" if seed == 0 and merge is None and not only and not cluster
+            else f"results_seed{seed}_{cluster or 'merge' + str(merge)}_{only or 'all'}.json")
     (OUT / name).write_text(json.dumps(out, indent=1), encoding="utf-8")
     print(json.dumps(summary, indent=1))
     return out
@@ -245,5 +276,7 @@ if __name__ == "__main__":
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--merge", type=float, default=None, help="override segment.spk_merge (0 = off)")
     ap.add_argument("--only", default="", help="a range of calls, e.g. 0-11")
+    ap.add_argument("--cluster", default="", help="override segment.spk_cluster (ahc or nme_sc)")
+    ap.add_argument("--distinct", type=float, default=0.0, help="two voices at least this far apart (cosine distance)")
     a = ap.parse_args()
-    main(a.calls, a.seed, a.merge, a.only)
+    main(a.calls, a.seed, a.merge, a.only, a.cluster, a.distinct)
