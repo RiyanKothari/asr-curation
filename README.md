@@ -17,8 +17,9 @@ come with it, and checks those transcripts against the audio instead of trusting
 all 26 wrong transcripts were flagged and all 10 correct ones verified (the second set was unseen until the rules were
 final). `curate serve` opens a local console over the run ([docs/CONSOLE.md](docs/CONSOLE.md)). It has the dataset by language and tier, an evidence view that places every transcript word on the waveform where the audio says it is spoken, a keyboard review queue whose decisions fold back into the dataset and the self-test, drag-and-drop ingest, and pages for the self-test, redaction, training results and exports. `curate train` trains MMS on curated and uncurated
 selections and measures whether the curation helped. Trained on this sample, our own model beats the model it started
-from in four of five languages (Bengali, Hindi, Gujarati, Tamil: 1.1-2.4 points of CER); a curated selection does not
-beat a random one of the same size in any, so at this scale more audio matters more than purer labels. Details in the doc.
+from in four of five languages (Bengali, Hindi, Gujarati, Tamil: 1.5-3.2 points of CER on a held-out conversation); a
+curated selection does not consistently beat a random one of the same size, so at this scale more audio matters more
+than purer labels. Details in the doc.
 Also new: personal numbers are cut from the text **and the audio** (8/8 on known-answer calls; Prisma no longer hears
 them). A DNSMOS speech-quality score marks clips fit for TTS / voice-to-voice training (1.83 h of the sample). Training
 data is also exported as duration-bucketed NeMo tarred shards. How this compares with NeMo Curator, Emilia, AI4Bharat

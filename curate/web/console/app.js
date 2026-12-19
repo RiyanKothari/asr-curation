@@ -463,7 +463,7 @@ async function privacy(p, box) {
 }
 
 // ── training ─────────────────────────────────────────────────────────────────────────────────────────────────────
-const COND = { base: "MMS as released", curated: "Curated selection", random: "Random selection, same hours", all: "Everything",
+const COND = { base: "MMS as released", curated: "Curated selection", curated_before_ear: "Curated, before the third ear", random: "Random selection, same hours", all: "Everything",
   noisy_all: "Everything, 30% labels corrupted", noisy_no_reject: "Corrupted, rejects dropped", noisy_accept: "Corrupted, accepted only", clean_all: "Everything, clean labels" };
 async function training(p, box) {
   const res = await api("/api/training");
