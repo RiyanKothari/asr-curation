@@ -19,7 +19,7 @@ import io
 import json
 import tarfile
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -104,8 +104,14 @@ class _UF:
         self.p[self.find(a)] = self.find(b)
 
 
-def assign_splits(rows: list[dict], dev: float = 0.05, test: float = 0.05) -> dict[str, str]:
-    """Group segments linked by recording, speaker or sentence; whole groups go to one split, chosen by a stable hash."""
+def assign_splits(rows: list[dict], dev: float = 0.05, test: float = 0.05, min_group_s: float = 60.0) -> dict[str, str]:
+    """Group segments linked by recording, speaker or sentence; whole groups go to one split, chosen by a stable hash.
+
+    Then every language with enough independent conversations gets a test set worth measuring on: a 5% hash
+    threshold over a handful of conversations left Kannada with a six-second test set (found by curate/audit.py).
+    A conversation here is a group holding at least `min_group_s` of the language. With 3 or more and under that much
+    in test, the smallest training conversation becomes test; with 5 or more, the next smallest also becomes dev
+    if dev is short. Training always keeps at least 2 conversations."""
     uf = _UF()
     for x in rows:
         s = x["segment_id"]
@@ -119,11 +125,20 @@ def assign_splits(rows: list[dict], dev: float = 0.05, test: float = 0.05) -> di
     for x in rows:
         g = uf.find(x["segment_id"])
         name[g] = min(name.get(g, "\uffff"), "file:" + x["file_id"])
-    out = {}
+    gh = {g: int(hashlib.sha256(n.encode()).hexdigest()[:8], 16) / 0xFFFFFFFF for g, n in name.items()}
+    split = {g: "test" if h < test else "dev" if h < test + dev else "train" for g, h in gh.items()}
+    dur = defaultdict(Counter)
     for x in rows:
-        h = int(hashlib.sha256(name[uf.find(x["segment_id"])].encode()).hexdigest()[:8], 16) / 0xFFFFFFFF
-        out[x["segment_id"]] = "test" if h < test else "dev" if h < test + dev else "train"
-    return out
+        dur[uf.find(x["segment_id"])][x["language"]] += x.get("duration_s") or 0
+    main = {g: c.most_common(1)[0][0] for g, c in dur.items()}
+    for lang in sorted(set(main.values())):
+        convs = [g for g, l in main.items() if l == lang and dur[g][lang] >= min_group_s]
+        for want, need in (("test", 3), ("dev", 5)):
+            held = sum(dur[g][lang] for g in dur if split[g] == want)
+            spare = sorted((g for g in convs if split[g] == "train"), key=lambda g: (dur[g][lang], gh[g]))
+            if len(convs) >= need and held < min_group_s and len(spare) > 2:
+                split[spare[0]] = want
+    return {x["segment_id"]: split[uf.find(x["segment_id"])] for x in rows}
 
 
 def sampling_weights(rows: list[dict], lang_power: float = 0.5, spk_power: float = 0.3) -> dict[str, float]:

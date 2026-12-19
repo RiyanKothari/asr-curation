@@ -63,6 +63,7 @@ flowchart LR
 | — | `ingest` / `serve` | (v2) | Any outside audio or video (and its transcripts) joins the dataset: copies skipped, new files run like a shard, global stages rerun. |
 | — | `train` | (v2) | Fine-tunes MMS on curated vs uncurated selections and compares them on a held-out conversation and gold audio. |
 | 7 | `export` | **Q7** | Audio and manifests. Leak-free train/dev/test splits, duplicates removed, sampling weights, NeMo-style manifests, Parquet, WebDataset shards, a review queue and a review tool. |
+| 7b | `audit` | (v2) | Opens every exported row: audio format and length, script, vocabulary, tier, split leakage, duplicates, shards. A usable/not verdict per language. |
 
 ### Q4–Q5: how a transcript is judged without a reference
 

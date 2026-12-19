@@ -164,6 +164,22 @@ def mono_turns(x: np.ndarray, fid: str, sc: dict) -> list[Turn]:
     big = ids[counts >= max(3, 0.03 * len(labels))] if (counts >= max(3, 0.03 * len(labels))).any() else ids[[counts.argmax()]]
     cent = {k: E[labels == k].mean(0) for k in big}
     cent = {k: v / np.linalg.norm(v) for k, v in cent.items()}
+    # second pass on cluster centres: a voice split by window-level noise into several clusters is joined back.
+    # Measured on two-speaker calls with known turns (tools/seg_bench.py): centres of one person sit 0.2-0.45 apart,
+    # of two people mostly above 0.45.
+    size = {k: int(np.sum(labels == k)) for k in cent}
+    while sc.get("spk_merge") and len(cent) > 1:
+        ks = list(cent)
+        C = np.stack([cent[k] for k in ks])
+        D = 1 - C @ C.T
+        np.fill_diagonal(D, 9)
+        i, j = np.unravel_index(D.argmin(), D.shape)
+        if D[i, j] >= sc["spk_merge"]:
+            break
+        a, b = ks[i], ks[j]
+        v = cent[a] * size[a] + cent[b] * size[b]
+        cent[a], size[a] = v / np.linalg.norm(v), size[a] + size[b]
+        del cent[b]
     keys = list(cent)
     C = np.stack([cent[k] for k in keys])
     sims = E @ C.T

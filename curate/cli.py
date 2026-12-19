@@ -10,7 +10,7 @@ import typer
 
 from .common import Run
 
-STAGES = ["probe", "segment", "lid", "asr", "labels", "score", "bench", "quality", "selftest", "redact", "export", "report"]
+STAGES = ["probe", "segment", "lid", "asr", "labels", "score", "bench", "quality", "selftest", "redact", "export", "audit", "report"]
 app = typer.Typer(add_completion=False)
 
 

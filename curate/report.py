@@ -344,6 +344,41 @@ def build(r: Run) -> str:
                 notes.append(f"{title}: {k} {v['diff']:+.4f} [{v['ci95'][0]:+.4f}, {v['ci95'][1]:+.4f}]{sig}")
         add("Differences (first minus second; negative = first is better):\n")
         add("\n".join(f"- {n}" for n in notes) + "\n")
+
+    au = r.path("dataset") / "audit.json"
+    if au.exists():
+        a = json.loads(au.read_text(encoding="utf-8"))
+        add("## 8. Is the dataset usable for training? (`curate/audit.py`)\n")
+        add(f"Every row of every training, dev, test and TTS manifest was opened and checked: audio readable, 16 kHz mono "
+            f"PCM, length as stated; text in the language's script, no digits, every character spellable by the target "
+            f"model; tier accepted; no speaker, recording or sentence in two splits; no audio twice; tarred shards "
+            f"complete. **{a['clean_rows']:,} of {a['rows']:,} rows clean; usable: {'yes' if a['usable'] else 'NO'}.**\n")
+        if a.get("hard_failures"):
+            add("Hard failures: " + "; ".join(a["hard_failures"]) + "\n")
+        if a.get("problems"):
+            add("Rows with a problem: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in sorted(a["problems"].items())) + "\n")
+        add("| language | train min | dev min | test min | speakers | recordings | verdict |")
+        add("|---|---|---|---|---|---|---|")
+        for l, v in a["languages"].items():
+            h = v["hours"]
+            add(f"| {l} | {60 * h.get('train', 0):.1f} | {60 * h.get('dev', 0):.1f} | {60 * h.get('test', 0):.1f} | {v['speakers']} | "
+                f"{v['recordings']} | {v['verdict'].replace('_', ' ')} |")
+        add(f"\nShards: {a['shards']['sets']} tarred sets, {a['shards']['clips']:,} clips, "
+            f"{len(a['shards']['bad'])} problems. Ready = at least 1 h to train on and 5 min of test; small = under 1 h; "
+            "train only = no test worth measuring on; too small = under 15 min. A test set is always whole "
+            "conversations no training row shares a recording, speaker or sentence with.\n")
+
+    from . import audiosets
+    add("## 9. The seven questions, measured\n")
+    add("The same evidence as the console's Seven questions page (`curate/audiosets.py`); every audio set it names "
+        "can be heard and is explained clip by clip in the console's Audio sets page.\n")
+    names = {s["id"]: s["name"] for s in audiosets.SETS}
+    for q in audiosets.questions(r):
+        add(f"**{q['n']}. {q['q']}**\n\n{q['how']}\n")
+        add("| measured | result | audio |\n|---|---|---|")
+        for e in q["evidence"]:
+            add(f"| {e['claim'].strip()} | {e['value']} | {', '.join(names.get(x, x) for x in e['sets'])} |")
+        add(f"\nStill open: {q['open']}\n")
     return "\n".join(L) + "\n"
 
 

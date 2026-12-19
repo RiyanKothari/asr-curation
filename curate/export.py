@@ -62,7 +62,7 @@ def run(r: Run) -> list[dict]:
     if promo and r.cfg.get("selftest", {}).get("promote", True):
         # the estimate is calibrated on whether a transcript is good, not on numbers, privacy, or which language the
         # turn is in: any of these, as the headline reason or as any other issue, waits for a person
-        keep_for_people = {"number_contested", "number_not_heard", "unverified_number", "versions_disagree_on_number",
+        keep_for_people = {"mixed_script", "number_contested", "number_not_heard", "unverified_number", "versions_disagree_on_number",
                            "supplied_transcript_suspect", "word_not_heard", "pii_not_locatable_in_audio",
                            "language_switch"}
         for x in final:

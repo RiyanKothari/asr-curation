@@ -81,3 +81,24 @@ def test_temperature_softens_without_reordering():
     Q = temper(P, 2.25)
     assert np.isclose(Q.sum(), 1) and Q.argmax() == 0 and Q[0, 0] < 0.9
     assert np.allclose(temper(P, 1.0), P)
+
+
+def test_a_language_with_enough_conversations_gets_a_whole_one_to_test_on():
+    from curate.training import assign_splits
+    # Kannada: 6 conversations of 10-35 min plus one-clip scraps; Tamil: 3 conversations; Punjabi: 2
+    rows = []
+    for lang, mins in (("kn", (35, 24, 22, 16, 12, 10)), ("ta", (9, 6, 4)), ("pa", (5, 4))):
+        for i, m in enumerate(mins):
+            rows += [{"segment_id": f"{lang}{i}_s{j}", "file_id": f"{lang}{i}", "speaker_id": f"{lang}{i}_spk",
+                      "language": lang, "text_norm": f"{lang}{i} {j}", "duration_s": 6.0} for j in range(m * 10)]
+        rows += [{"segment_id": f"{lang}clip{k}", "file_id": f"{lang}clip{k}", "speaker_id": f"{lang}clip{k}",
+                  "language": lang, "text_norm": f"{lang}clip{k}", "duration_s": 4.0} for k in range(6)]
+    sp = assign_splits(rows)
+
+    def minutes(lang, split):
+        return sum(x["duration_s"] for x in rows if x["language"] == lang and sp[x["segment_id"]] == split) / 60
+    assert minutes("kn", "test") >= 10 and minutes("kn", "dev") >= 10       # whole conversations, not scraps
+    assert minutes("kn", "train") >= 45
+    assert minutes("ta", "test") >= 4 and minutes("ta", "train") >= 10        # 3 conversations: test, no forced dev
+    assert minutes("pa", "test") < 1                                          # 2 conversations: both kept to train
+    assert assign_splits(rows) == assign_splits(rows[::-1])                   # still stable

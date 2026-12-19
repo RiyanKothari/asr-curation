@@ -121,3 +121,13 @@ def test_contrast_numbers_prefers_what_was_heard():
     assert len(c) == 1 and c[0]["a"] == "ಎರಡು" and c[0]["b"] == "ಐದು" and c[0]["prefers"] == "b"
     assert contrast_numbers(sup, [["ನನ್ನ", 0.0], ["ಐದು", -4.0], ["ಸಾವಿರ", -1.6]], "kn")[0]["prefers"] is None   # too close
     assert contrast_numbers([["a", 0.0], ["b", -9]], [["a", 0.0], ["c", 0.0]], "kn") == []                        # not numbers
+
+
+def test_a_word_in_another_indian_script_sends_the_label_to_a_person():
+    base = seg()
+    mixed = score_row(seg(prisma_text=base["prisma_text"] + " ഒരു"), CFG)       # one Malayalam word in a Kannada label
+    assert "mixed_script" in mixed["issues"] and mixed["tier"] != "accept"
+    latin = score_row(seg(prisma_text=base["prisma_text"] + " ok"), CFG)        # English in Latin letters is code-mix
+    assert "mixed_script" not in latin["issues"]
+    danda = score_row(seg(prisma_text=base["prisma_text"] + "।"), CFG)          # punctuation is not a letter
+    assert "mixed_script" not in danda["issues"]

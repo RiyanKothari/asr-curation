@@ -24,12 +24,13 @@ from __future__ import annotations
 
 import json
 import math
+import unicodedata
 from collections import Counter, defaultdict
 
 import numpy as np
 
 from .common import Run, read_jsonl, write_jsonl
-from .text import LANG_SCRIPT, NUMBER_SET, cer, contrast_numbers, normalize, numbers, repetition, script_mix
+from .text import LANG_SCRIPT, NUMBER_SET, cer, contrast_numbers, normalize, numbers, repetition, script_mix, script_of
 
 
 def clip01(v: float) -> float:
@@ -52,6 +53,10 @@ def features(row: dict) -> dict:
         "script_share": mix.get(want, 0.0) + (mix.get("latin", 0.0) if want != "latin" else 0.0),   # Latin is allowed code-mix
         "script_main": next(iter(mix), None),
         "latin_share": mix.get("latin", 0.0),
+        # letters of another Indian script inside the label (Prisma switching script mid-sentence): a model cannot
+        # learn a Kannada word spelled in Malayalam letters. Latin is code-mix and allowed; punctuation is ignored.
+        "foreign_letters": sum(1 for ch in p if unicodedata.category(ch)[0] in "LM"
+                               and script_of(ch) not in (None, want, "latin")),
         "len_ratio": round(len(normalize(p)) / max(1, len(normalize(m))), 2) if m else (9.0 if p else 1.0),
         **rep,
         "oov": row.get("oov_prisma") or 0.0,
@@ -76,6 +81,8 @@ def detect(row: dict, f: dict, cfg: dict) -> list[tuple[str, str]]:
         return issues
     if f["script_share"] < 0.7:
         issues.append(("wrong_script", "reject"))
+    elif f.get("foreign_letters", 0) > 0:
+        issues.append(("mixed_script", "review"))
     if row.get("oov_prisma", 0) > 0.25:
         issues.append(("chars_outside_alphabet", "review"))
     if f["max_word_run"] >= 4 or f["ngram_repeat"] > 0.5 or f["compression"] > 3.5:

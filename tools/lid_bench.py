@@ -352,6 +352,13 @@ def switch_flags(items: list[dict], P: np.ndarray, lc: dict, seed: int = 0) -> l
     return out
 
 
+def save_predictions(items: list[dict], P: np.ndarray, name: str) -> None:
+    """Each window's fused decision, for the console's Audio sets page (curate/audiosets.py)."""
+    (OUT / f"{Path(name).stem}.predictions.json").write_text(json.dumps(
+        {i["id"]: {"language": LANGS[int(p.argmax())], "conf": round(float(p.max()), 4)} for i, p in zip(items, P)}),
+        encoding="utf-8")
+
+
 def confirm_gate() -> None:
     """The pre-registered test (docs/V2.md section 13) on fresh windows, with the committed weights."""
     import yaml
@@ -361,6 +368,7 @@ def confirm_gate() -> None:
     items = [i for i in read_jsonl(OUT / "fresh_windows.jsonl") if not i["prisma_text"].startswith("__error__")]
     F = lidfuse.channels(items, LANGS, tuple(W["witnesses"]), W["prisma_confusion"])
     P = lidfuse.posterior(F, np.array([i["dur"] for i in items]), np.array(W["weights"]))
+    save_predictions(items, P, "fresh_windows.jsonl")
     R = switch_flags(items, P, lc)
     own = np.array([r["own"] for r in R]); held = np.array([r["held"] for r in R]); conf = np.array([r["conf"] for r in R])
     mg = np.array([r["margin"] for r in R]); right = np.array([r["right"] for r in R]); g = np.array([r["conv"] for r in R])
@@ -438,7 +446,7 @@ def context_eval(items: list[dict], P_new: np.ndarray, P_old: np.ndarray, lc: di
                 else:
                     spk = spk_dist(rng.choice(sorted(s for l, ss in spk_by_lang.items() if l != it["true_lang"] for s in ss)), None)
             else:
-                other = {"ta": "ml", "ml": "ta", "pa": "hi", "hi": "pa"}[it["true_lang"]]
+                other = {"ta": "ml", "ml": "ta", "pa": "hi", "hi": "pa", "te": "kn", "mr": "hi"}[it["true_lang"]]
                 spk = np.eye(len(LANGS))[LANGS.index(it["true_lang"] if setting == "own" else other)]
             if spk is None:
                 continue
@@ -473,7 +481,8 @@ def evaluate() -> None:
         i["file_id"] = group(i["file_id"])
     use = ("vox", "prisma_cm")    # every other witness was measured and earned nothing (ablation in lid_weights.json)
     ablate = [("vox", "prisma"), ("vox", "prisma", "words")]
-    if (OUT / "emb.npz").exists() and (OUT / "pool.npz").exists():
+    emb_ids = set(np.load(OUT / "emb.npz")["ids"].tolist()) if (OUT / "emb.npz").exists() else set()
+    if (OUT / "pool.npz").exists() and all(i["id"] in emb_ids for i in items):   # retired head: ablation only
         for i, h in zip(items, head_oof(items)):
             i["head_logp"] = h.tolist()
         ablate += [("vox", "prisma_cm", "head")]
@@ -483,6 +492,7 @@ def evaluate() -> None:
     y = np.array([LANGS.index(i["true_lang"]) for i in items])
     dur = np.array([i["dur"] for i in items])
     P_new = lidfuse.cv_posterior(items, LANGS, use)
+    save_predictions(items, P_new, "windows.jsonl")
     P_old = lidfuse.today(items, LANGS, lc.get("voxlingua_temperature", 1.0), lc.get("prisma_auto_acc", 0.9))
     calib = {}
     for d in sorted(set(dur)):

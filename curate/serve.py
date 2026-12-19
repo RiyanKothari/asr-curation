@@ -139,6 +139,23 @@ def make_handler(r: Run):
                 return self._json(api.batches(r))
             if path == "/api/decisions":
                 return self._json(api.decisions(r))
+            if path in ("/api/audiosets", "/api/audioset", "/api/setaudio", "/api/questions", "/api/audit"):
+                from . import audiosets
+                if path == "/api/audiosets":
+                    return self._json(audiosets.index(r))
+                if path == "/api/audioset":
+                    return self._json(audiosets.clips(r, q.get("set", ""), q.get("verdict") or None, q.get("lang") or None,
+                                                      int(q.get("offset", 0) or 0), min(int(q.get("limit", 100) or 100), 500)))
+                if path == "/api/questions":
+                    return self._json(audiosets.questions(r))
+                if path == "/api/audit":
+                    p = r.path("dataset") / "audit.json"
+                    return self._json(json.loads(p.read_text(encoding="utf-8")) if p.exists() else {})
+                a = audiosets.clip_audio(r, q.get("set", ""), sid)
+                if isinstance(a, tuple):
+                    a = api.audio_file(r, a[1], "original")
+                return self._file(a, "audio/wav" if a and a.suffix == ".wav" else "audio/mpeg" if a and a.suffix == ".mp3"
+                                  else "application/octet-stream") if a else self.send_error(404)
             self.send_error(404)
 
         def do_GET(self):
