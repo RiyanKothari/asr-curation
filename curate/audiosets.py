@@ -353,8 +353,7 @@ def questions(r: Run) -> list[dict]:
              ev("Sample utterances between 1 and 20 s", _pct(sum(1 <= d <= 20.5 for d in dur) / n), ["calls"])],
          "open": "The segmentation truth is synthetic (FLEURS voices taking turns); the sample itself has no reference. "
                  "A voice that drifts a lot over a call can still be split in two, and overlapping speech on one channel "
-                 "is flagged about one time in ten (docs/V2.md section 18). The sample's segments predate the new "
-                 "clustering: re-segmenting it would re-transcribe about 440 segments."},
+                 "is flagged about one time in ten (docs/V2.md section 18)."},
         {"n": 2, "q": "How would you identify the language of each recording or segment, even for short utterances/turns?",
          "how": "VoxLingua107 hears the voice; Gnani's Prisma names the language it heard; each is weighed by what it has "
                 "earned at that clip length and, for Prisma, for that pair of languages. A short turn then joins its "
