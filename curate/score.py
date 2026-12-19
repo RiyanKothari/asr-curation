@@ -249,12 +249,21 @@ def score_row(row: dict, cfg: dict, base: dict | None = None) -> dict:
             t, why = "review", audio_bad[0]
         else:
             t, why = "accept", "supplied_transcript_verified"
-    return row | {"tier_machine": machine,"signals": f, "issues": [n for n, _ in issues], "issue_severity": dict(issues), "quality": q,
+    pre = {}
+    if not row.get("supplied_text"):
+        from .third_ear import promote
+        if (got := promote(row, t, why, [n for n, _ in issues])):
+            pre = {"tier_without_third_ear": t, "tier_reason_without_third_ear": why}
+            t, why = got
+    return row | pre | {"tier_machine": machine,"signals": f, "issues": [n for n, _ in issues], "issue_severity": dict(issues), "quality": q,
                   "tier": t, "tier_reason": why}
 
 
 def run(r: Run) -> list[dict]:
     raw = list(read_jsonl(r.path("03_labels.jsonl") if r.path("03_labels.jsonl").exists() else r.path("03_asr.jsonl")))
+    from .third_ear import texts
+    ear = texts(r)                                     # IndicConformer's text, when `curate third-ear` has run
+    raw = [x | ear.get(x["segment_id"], {}) for x in raw]
     base = agreement_baselines(raw)
     r.path("04_agree_base.json").write_text(json.dumps(base, indent=1))
     print("MMS noise floor (median CER vs Prisma on well-fitting segments):", base)

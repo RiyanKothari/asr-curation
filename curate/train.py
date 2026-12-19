@@ -194,7 +194,7 @@ def run_lang(r: Run, lang: str, k: int = 8, mode: str = "adapters", epochs: floa
     gold_text = {normalize(x["text"]) for x in gold}
     def item(x):
         return {"id": x["segment_id"], "audio": ds / x["audio_filepath"], "text": x["text"], "dur": x["duration_s"],
-                "tier": x["tier"], "file": x["file_id"]}
+                "tier": x["tier"], "file": x["file_id"], "reason": x.get("tier_reason")}
     # Held out: one whole conversation, never trained on in any condition. The dataset's own dev/test split cuts by
     # speaker group, and in a sample this small one language can land almost wholly in train (Kannada: 1 dev segment),
     # so the experiment picks its own: the smallest recording with at least `holdout_min` accepted minutes.
@@ -218,7 +218,9 @@ def run_lang(r: Run, lang: str, k: int = 8, mode: str = "adapters", epochs: floa
         if acc >= target:
             break
         rand.append(x); acc += x["dur"]
-    sets = {"curated": curated, "random": rand, "all": pool}
+    # the accept tier as it was before the third ear promoted anything: does what it added make a better model?
+    sets = {"curated": curated, "random": rand, "all": pool,
+            "curated_before_ear": [x for x in curated if x["reason"] != "third_ear_agrees"]}
     out_dir = r.path("train") / lang; cache = out_dir / f"feats_k{k}"; cache.mkdir(parents=True, exist_ok=True)
     tag = "" if mode == "adapters" else f"_{mode}"
     if noise:
@@ -276,7 +278,8 @@ def run_lang(r: Run, lang: str, k: int = 8, mode: str = "adapters", epochs: floa
         pairs = (("noisy_accept", "noisy_all"), ("noisy_no_reject", "noisy_all"), ("noisy_all", "clean_all"),
                  ("noisy_no_reject", "clean_all"))
     else:
-        pairs = (("curated", "base"), ("curated", "random"), ("curated", "all"), ("all", "base"))
+        pairs = (("curated", "base"), ("curated", "random"), ("curated", "all"), ("all", "base"),
+                 ("curated", "curated_before_ear"))
     res["compare"] = {}
     for e, items in evals.items():
         if not items:

@@ -18,7 +18,7 @@ import numpy as np
 import soundfile as sf
 
 from .common import ROOT, Run, read_jsonl, write_jsonl
-from .text import cer
+from .text import cer, numbers
 
 REPO = "ai4bharat/indic-conformer-600m-multilingual"
 REVISION = "2a77d305038dfc502fd9464e7d028b90381976cb"
@@ -33,6 +33,7 @@ TRANSCRIPT_ISSUES = {"borderline_quality", "models_disagree", "fit_disagrees_wit
                      "weak_acoustic_fit", "word_not_heard", "too_little_text_for_audio"}
 THRESHOLDS = (0.05, 0.10, 0.15, 0.20, 0.25)
 MIN_PROMOTED_SHARE = 0.10
+SHIPPED_T = 0.15        # chosen on the dev half, passed the confirm half (runs/sample/third_ear.preregistered_result.json)
 
 
 def snapshot() -> Path:
@@ -91,6 +92,31 @@ def _mono(path: Path) -> np.ndarray:
     return x
 
 
+def promote(row: dict, tier: str, why: str, issue_names: list[str]) -> tuple[str, str] | None:
+    """The shipped rule: a review segment whose every issue is about the transcript, and whose label IndicConformer
+    hears within SHIPPED_T CER, is accepted. Returns the new (tier, reason), or None to leave it alone."""
+    t = row.get("ic_text")
+    if tier != "review" or t is None or row.get("ic_lang") != row.get("language"):
+        return None
+    if not ({why.split(":")[0]} | {n.split(":")[0] for n in issue_names}) <= TRANSCRIPT_ISSUES:
+        return None
+    label, lang = row.get("prisma_text") or "", row.get("language")
+    # Added after the pre-registered test, and only ever stricter: one changed number is a character or two of CER,
+    # so CER alone let two planted number swaps through. Every number must match as well.
+    if sorted(numbers(label, lang)) != sorted(numbers(t, lang)):
+        return None
+    return ("accept", "third_ear_agrees") if cer(label, t) <= SHIPPED_T else None
+
+
+def texts(r: Run) -> dict[str, dict]:
+    p = r.path("06_third_ear.jsonl")
+    return {e["segment_id"]: {"ic_text": e["ic_text"], "ic_lang": e["lang"]} for e in read_jsonl(p)} if p.exists() else {}
+
+
+def available() -> bool:
+    return (snapshot() / "assets" / "encoder.onnx").exists()
+
+
 def run(r: Run) -> list[dict]:
     """Transcribe every segment and every known-answer clip in a language the model has."""
     ear = Cached(r.path("cache/indicconformer"))
@@ -121,8 +147,14 @@ def run(r: Run) -> list[dict]:
 
 def eligible(s: dict) -> bool:
     """A review segment whose every issue is about the transcript against the audio (pre-registered list)."""
-    reasons = {str(i).split(":")[0] for i in (s.get("issues") or [])} | {str(s.get("tier_reason", "")).split(":")[0]}
-    return s["tier"] == "review" and bool(reasons) and reasons <= TRANSCRIPT_ISSUES
+    reasons = {str(i).split(":")[0] for i in (s.get("issues") or [])} | \
+        {str(s.get("tier_reason_without_third_ear", s.get("tier_reason", ""))).split(":")[0]}
+    return pre_tier(s) == "review" and bool(reasons) and reasons <= TRANSCRIPT_ISSUES
+
+
+def pre_tier(s: dict) -> str:
+    """The tier the pipeline gave before the third ear: the baseline the pre-registered test compares against."""
+    return s.get("tier_without_third_ear", s["tier"])
 
 
 def is_dev(segment_id: str) -> bool:
@@ -136,7 +168,7 @@ def bad_share(rows: list[dict]) -> float | None:
 
 def choose_threshold(dev: list[dict]) -> float | None:
     """Largest T whose passed dev clips carry no larger a share of wrong labels than the dev clips accepted today."""
-    bar = bad_share([x for x in dev if x["tier"] == "accept"])
+    bar = bad_share([x for x in dev if pre_tier(x) == "accept"])
     ok = [t for t in THRESHOLDS if (b := bad_share([x for x in dev if x["d"] <= t])) is not None and b <= bar]
     return max(ok) if ok else None
 
@@ -149,7 +181,7 @@ def evaluate(r: Run) -> dict:
     T = choose_threshold(dev)
     res = {"rule": "docs/V2.md section 21", "revision": REVISION, "threshold": T,
            "dev": {"n": len(dev), "wrong": sum(1 - x["label_good"] for x in dev),
-                   "accepted_today_wrong_share": bad_share([x for x in dev if x["tier"] == "accept"]),
+                   "accepted_today_wrong_share": bad_share([x for x in dev if pre_tier(x) == "accept"]),
                    "by_threshold": {t: {"passed": len(p := [x for x in dev if x["d"] <= t]), "wrong_share": bad_share(p)}
                                     for t in THRESHOLDS}}}
     seg = {s["segment_id"]: s for s in read_jsonl(r.path("04_scored.jsonl"))}
@@ -157,7 +189,7 @@ def evaluate(r: Run) -> dict:
     elig = [seg[i] for i in te if eligible(seg[i])]
     if T is not None:
         passed = [x for x in conf if x["d"] <= T]
-        bar = bad_share([x for x in conf if x["tier"] == "accept"])
+        bar = bad_share([x for x in conf if pre_tier(x) == "accept"])
         promoted = [s for s in elig if te[s["segment_id"]]["d"] <= T]
         share = sum(s["duration_s"] for s in promoted) / max(1e-9, sum(s["duration_s"] for s in elig))
         a = bad_share(passed) is not None and bad_share(passed) <= bar

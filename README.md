@@ -62,6 +62,7 @@ flowchart LR
 | 4b | `quality` | (v2) | DNSMOS speech-quality score per segment; `tts_grade` for clean, wideband, single-speaker accepted clips. |
 | 6b | `redact` | (v2) | Spoken digit runs (account, card, ID, OTP, phone) masked in the text and silenced in the audio at forced-alignment word times. |
 | — | `ingest` / `serve` | (v2) | Any outside audio or video (and its transcripts) joins the dataset: copies skipped, new files run like a shard, global stages rerun. |
+| — | `third-ear` | (v2) | AI4Bharat IndicConformer as a third, independent transcriber. A review segment whose only issues are about the transcript, and whose label it hears within 15% CER with every number matching, is accepted (rule pre-registered; section 21 of docs/V2.md). |
 | — | `train` | (v2) | Fine-tunes MMS on curated vs uncurated selections and compares them on a held-out conversation and gold audio. |
 | 7 | `export` | **Q7** | Audio and manifests. Leak-free train/dev/test splits, duplicates removed, sampling weights, NeMo-style manifests, Parquet, WebDataset shards, a review queue and a review tool. |
 | 7b | `audit` | (v2) | Opens every exported row: audio format and length, script, vocabulary, tier, split leakage, duplicates, shards. A usable/not verdict per language. |

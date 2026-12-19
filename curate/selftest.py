@@ -159,6 +159,8 @@ def known_answer(r: Run, rows: list[dict], prisma: Prisma, rng: random.Random, c
                          "audio_path": str(p.relative_to(r.work)), "duration_s": d, "overlap_frac": 0.0,
                          "snr_db": snr_db(it["audio"]), "clipped_frac": float(np.mean(np.abs(it["audio"]) >= 0.999))})
     seg_rows = lidmod.resolve(seg_rows, r, prisma)    # the same language decision as the real data (no speaker prior)
+    from . import third_ear
+    ear = third_ear.Cached(r.path("cache/indicconformer")) if third_ear.available() else None
     out = []
     for it, s in zip(items, seg_rows):
         x = it["audio"]
@@ -170,13 +172,17 @@ def known_answer(r: Run, rows: list[dict], prisma: Prisma, rng: random.Random, c
         fixed = (o.get("transcript") or "").strip()
         res = best_of_two(x, s, fixed, o.get("model"))           # exactly what the real data gets
         ptxt = res["prisma_text"]
-        sc = score_row(s | {"prisma_error": None} | res, r.cfg, BASE)
+        ic = {}
+        if ear is not None and s["language"] in third_ear.LANGS:      # the third ear, as the real data gets it
+            ic = {"ic_text": ear(x, s["language"]), "ic_lang": s["language"]}
+        sc = score_row(s | {"prisma_error": None} | res | ic, r.cfg, BASE)
         true_cer = cer(it["truth"], ptxt)
         auto = (s.get("prisma_auto_text") or "").strip()
         out.append({"segment_id": s["segment_id"], "profile": it["profile"], "true_lang": it["true_lang"],
                     "lid": s["language"], "lid_ok": s["language"] == it["true_lang"], "truth": it["truth"],
                     "lid_voxlingua": s["lid_audio"], "lid_prisma_auto": s["lid_prisma"],
                     "prisma_text": ptxt, "true_cer": round(true_cer, 3), "tier": sc["tier"], "reason": sc["tier_reason"],
+                    "tier_without_third_ear": sc.get("tier_without_third_ear", sc["tier"]),
                     "true_cer_fixed": round(cer(it["truth"], fixed), 3),
                     "true_cer_auto": round(cer(it["truth"], auto), 3) if auto else None,
                     "text_source": res.get("text_source"), "version_winner": res.get("version_winner"),
