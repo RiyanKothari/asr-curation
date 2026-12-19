@@ -102,3 +102,16 @@ def test_a_language_with_enough_conversations_gets_a_whole_one_to_test_on():
     assert minutes("ta", "test") >= 4 and minutes("ta", "train") >= 10        # 3 conversations: test, no forced dev
     assert minutes("pa", "test") < 1                                          # 2 conversations: both kept to train
     assert assign_splits(rows) == assign_splits(rows[::-1])                   # still stable
+
+
+def test_training_features_follow_the_audio_not_the_segment_id(tmp_path):
+    """Re-segmenting keeps segment ids but changes their audio: cached features must not be reused across that."""
+    import numpy as np
+    import soundfile as sf
+    from curate.train import feat_path
+    p = tmp_path / "audio_001_c0_0000.wav"
+    sf.write(p, np.zeros(16000, dtype="float32"), 16000)
+    before = feat_path(tmp_path, {"id": "audio_001_c0_0000", "audio": p})
+    assert feat_path(tmp_path, {"id": "audio_001_c0_0000", "audio": p}) == before
+    sf.write(p, np.full(16000, 0.1, dtype="float32"), 16000)
+    assert feat_path(tmp_path, {"id": "audio_001_c0_0000", "audio": p}) != before

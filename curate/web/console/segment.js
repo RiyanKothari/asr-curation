@@ -215,14 +215,23 @@ export async function segmentView(p, box, opts = {}) {
     el("button.btn", { type: "button", onclick: () => decide(null), disabled: !dec }, icon(ICON.undo), "Undo", el("kbd", {}, "U")),
     status);
 
+  // one key puts another version's text in the editor: a wrong transcript is usually fixed by another version
+  const alts = [];
+  const use = (text) => {
+    if (!(x.tier === "review" || review) || !text) return null;
+    alts.push(text);
+    const n = alts.length;
+    return el("button.btn.use", { type: "button", title: "Put this text in the editor; Accept keeps it as the transcript",
+      onclick: () => { editor.value = text; editor.focus(); } }, "Use this", el("kbd", {}, String(n)));
+  };
   const texts = el("div.texts", {},
     el("div", {}, el("label", {}, x.label_source === "supplied" ? "Transcript (supplied, verified against the audio)" : "Transcript (what the dataset keeps)"),
       x.tier === "review" || review ? editor : el("div.t", { lang: x.language }, x.text || el("span.faint", {}, "(empty)"))),
-    x.prisma_fixed_text != null && x.prisma_fixed_text !== x.text && el("div", {}, el("label", {}, `Prisma ${(x.prisma_model || "").replace("prisma-", "")} in the detected language: differences from the transcript marked`),
+    x.prisma_fixed_text != null && x.prisma_fixed_text !== x.text && el("div", {}, el("label", {}, `Prisma ${(x.prisma_model || "").replace("prisma-", "")} in the detected language: differences from the transcript marked`, use(x.prisma_fixed_text)),
       el("div.t", { lang: x.language }, diffWords(x.text, x.prisma_fixed_text))),
-    x.prisma_auto_text && x.prisma_auto_text !== x.text && el("div", {}, el("label", {}, `Prisma ${(x.prisma_auto_model || "").replace("prisma-", "")} choosing the language itself: differences marked`),
+    x.prisma_auto_text && x.prisma_auto_text !== x.text && el("div", {}, el("label", {}, `Prisma ${(x.prisma_auto_model || "").replace("prisma-", "")} choosing the language itself: differences marked`, use(x.prisma_auto_text)),
       el("div.t", { lang: x.language }, diffWords(x.text, x.prisma_auto_text))),
-    x.mms_text && el("div", {}, el("label", {}, "MMS, an independent model, hearing the audio on its own"), el("div.t.mut", { lang: x.language }, diffWords(x.text, x.mms_text))),
+    x.mms_text && el("div", {}, el("label", {}, "MMS, an independent model, hearing the audio on its own", use(x.mms_text)), el("div.t.mut", { lang: x.language }, diffWords(x.text, x.mms_text))),
     x.supplied_text && x.label_source !== "supplied" && el("div", {}, el("label", {}, `Supplied transcript${x.supplied_source ? " from " + x.supplied_source : ""}: did not hold up (${(x.supplied_issues || []).map(reasonLabel).join(", ")})`),
       el("div.t", { lang: x.supplied_language || x.language }, diffWords(x.text, x.supplied_text))),
     x.language_check && el("div", {}, el("label", {}, `Read again in ${LANG[x.language_check.supplied] || x.language_check.supplied}, the transcript's stated language: audio score ${x.language_check.score_supplied} against ${x.language_check.score_detected}${x.language_check.switched ? ", so the language was switched" : ", not enough to switch"}`),
@@ -259,7 +268,7 @@ export async function segmentView(p, box, opts = {}) {
     const k = e.key.toLowerCase();
     if (k === " ") { e.preventDefault(); st.audio.paused ? st.audio.play() : st.audio.pause(); }
     else if (k === "a") decide("accept"); else if (k === "r") decide("reject"); else if (k === "u") decide(null);
-    else if (k === "j") go(1); else if (k === "k") go(-1); else if (k === "e") { e.preventDefault(); editor.focus(); }
+    else if (k === "j") go(1); else if (k === "k") go(-1); else if (k === "e") { e.preventDefault(); editor.focus(); } else if (/^[1-9]$/.test(k) && alts[+k - 1]) { e.preventDefault(); editor.value = alts[+k - 1]; }
   };
   addEventListener("keydown", keys);
   return () => { removeEventListener("keydown", keys); st.destroy(); };

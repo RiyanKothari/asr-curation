@@ -53,9 +53,16 @@ def _load16k(path: Path) -> np.ndarray:
     return to_16k(a.mean(1), sr)
 
 
+def feat_path(cache: Path, x: dict) -> Path:
+    """A segment's cached features, keyed by its audio bytes as well as its id: a re-cut segment keeps its id."""
+    import hashlib
+    h = hashlib.sha256(Path(x["audio"]).read_bytes()).hexdigest()[:12]
+    return cache / f"{x['id']}_{h}.npy"
+
+
 def extract(items: list[dict], lang: str, k: int, cache: Path) -> None:
     """Cache the input to layer 48-K for each item (fp16 .npy), stopping the forward pass there."""
-    todo = [x for x in items if not (cache / f"{x['id']}.npy").exists()]
+    todo = [x for x in items if not feat_path(cache, x).exists()]
     if not todo:
         return
     s = mms(); set_lang(MMS[lang])
@@ -76,7 +83,7 @@ def extract(items: list[dict], lang: str, k: int, cache: Path) -> None:
                     m(inp)
                 except STOP:
                     pass
-            np.save(cache / f"{x['id']}.npy", grab["h"][0].half().cpu().numpy())
+            np.save(feat_path(cache, x), grab["h"][0].half().cpu().numpy())
             if i % 200 == 0:
                 print(f"  features {i}/{len(todo)}", flush=True)
     finally:
@@ -115,7 +122,7 @@ def decode(top: Top, items: list[dict], cache: Path, proc, dev) -> list[str]:
     top.eval(); out = []
     with torch.no_grad():
         for x in items:
-            h = torch.from_numpy(np.load(cache / f"{x['id']}.npy")).float().unsqueeze(0).to(dev)
+            h = torch.from_numpy(np.load(feat_path(cache, x))).float().unsqueeze(0).to(dev)
             out.append(proc.decode(top(h)[0].argmax(-1)).strip())
     return out
 
@@ -136,7 +143,7 @@ def fit(top: Top, items: list[dict], cache: Path, tok, dev, steps: int, mode: st
             if not order:
                 order = list(range(len(data))); rng.shuffle(order)
             x, t = data[order.pop()]
-            h = torch.from_numpy(np.load(cache / f"{x['id']}.npy")).float().unsqueeze(0).to(dev)
+            h = torch.from_numpy(np.load(feat_path(cache, x))).float().unsqueeze(0).to(dev)
             if h.shape[1] < len(t):
                 continue
             logp = torch.log_softmax(top(h)[0], -1)
