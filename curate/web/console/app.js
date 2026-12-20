@@ -245,7 +245,6 @@ themeLabel();
 if (STATIC) {
   $("#run").textContent = `Snapshot, ${STATIC.built}`;
   $(".side .foot").prepend(el("p.snapnote", {}, STATIC.with_data ? "Read-only snapshot with the dataset." : "Read-only snapshot: aggregates only, no transcripts or audio."));
-  document.querySelector('.nav a[data-route="ingest"]')?.remove();
 }
 
 export async function refreshNav() {
@@ -401,6 +400,16 @@ async function segments(p, box) {
 
 // ── ingest ───────────────────────────────────────────────────────────────────────────────────────────────────────
 async function ingest(p, box) {
+  if (STATIC) {                       // a static host has no server to process audio: say how to do it
+    box.append(el("div.head", {}, el("h1", {}, "Add data")),
+      el("p", {}, "Uploading runs on the live console, because every new recording is segmented, transcribed by Prisma and checked against its audio on the machine that holds the data."),
+      el("ol", {}, el("li", {}, "Clone github.com/RiyanKothari/asr-curation and install it (README, Run it)."),
+        el("li", {}, "Put GNANI_API_KEY in .env, then run: python -m curate.cli serve"),
+        el("li", {}, "Open Add data and drop in audio or video in any format (mp3, m4a, ogg, mp4, zip of folders), with or without transcripts (.txt, .srt, .json or a CSV manifest)."),
+        el("li", {}, "Or from the command line: python -m curate.cli ingest <files | folders | zips>")),
+      el("p.mut", {}, "Each upload's transcripts are checked against its audio, not trusted; new segments join the dataset, the review queue and the next training bundle."));
+    return;
+  }
   const log = el("div.log", { hidden: true, "aria-live": "polite" });
   const out = el("div");
   const lang = el("select.field", { "aria-label": "Language of the recordings" },

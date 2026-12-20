@@ -65,8 +65,8 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .icononly { padding: 6px; }
 #hide-nav { margin-left: auto; align-self: center; border-color: transparent; }
 #hide-nav:hover { border-color: var(--line); }
-.showside { display: none; position: fixed; top: 16px; left: 16px; z-index: 15; background: var(--raise); }
-:root[data-nav="hidden"] .showside { display: inline-flex; }
+.iconbtn.showside { display: none; position: fixed; top: 16px; left: 16px; z-index: 15; background: var(--raise); }
+:root[data-nav="hidden"] .iconbtn.showside { display: inline-flex; }
 :root[data-nav="hidden"] main { padding-left: 72px; margin: 0 auto; }
 .scrim { position: fixed; inset: 0; background: rgb(0 0 0 / .4); z-index: 19; animation: fade .18s var(--ease); }
 @keyframes fade { from { opacity: 0; } }
@@ -102,7 +102,7 @@ main { min-width: 0; padding: 28px 36px 80px; max-width: 1280px; width: 100%; }
     transition: transform .26s var(--ease); box-shadow: 0 10px 40px rgb(0 0 0 / .2); }
   .side.open { transform: none; }
   :root[data-nav] .side { display: flex; }
-  :root[data-nav] .showside { display: none; }
+  :root[data-nav] .iconbtn.showside { display: none; }
   :root[data-nav] main { padding-left: 16px; }
   .filters { top: 65px; }
   .topbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line);
