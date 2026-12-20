@@ -247,6 +247,8 @@ export async function segmentView(p, box, opts = {}) {
       onclick: () => { editor.value = text; editor.dispatchEvent(new Event("input")); editor.focus(); } }, "Use this", el("kbd", {}, String(n)));
   };
   const rom = (t) => t ? el("div.rom", { lang: "en", "aria-label": "In Latin letters" }, romanise(t)) : null;
+  const EN = {};                                     // field -> the node its English goes in
+  const en = (field, t) => t ? (EN[field] = el("div.en", { lang: "en", "aria-label": "In English" })) : null;
   const edRom = el("div.rom", { lang: "en", "aria-label": "In Latin letters" });
   const setEdRom = () => { edRom.textContent = romanise(editor.value); };
   editor.addEventListener("input", setEdRom); setEdRom();
@@ -254,24 +256,52 @@ export async function segmentView(p, box, opts = {}) {
   const latinBtn = el("button.btn.small", { type: "button", "aria-pressed": "false", title: "Show every version in Latin letters, for reviewers who do not read the script",
     onclick: () => setLatin(!texts.classList.contains("latin")) }, "Latin letters", el("kbd", {}, "L"));
   const setLatin = (on) => { texts.classList.toggle("latin", on); latinBtn.setAttribute("aria-pressed", String(on)); localStorage.setItem(LATIN, on ? "1" : "0"); };
+  const ENG = "curate-english";
+  let enGot = null, enBusy = false;
+  const engBtn = el("button.btn.small", { type: "button", "aria-pressed": "false", title: "Show what every version means in English (translated on this machine)",
+    onclick: () => setEnglish(!texts.classList.contains("english")) }, "English", el("kbd", {}, "T"));
+  async function setEnglish(on) {
+    texts.classList.toggle("english", on); engBtn.setAttribute("aria-pressed", String(on)); localStorage.setItem(ENG, on ? "1" : "0");
+    if (!on || enBusy) return;
+    const edited = editable && editor.value.trim() !== (x.text || "").trim() ? editor.value.trim() : null;
+    if (enGot && (!edited || enGot.extraFor === edited)) return;
+    enBusy = true;
+    Object.values(EN).forEach((n) => { if (!n.textContent) n.replaceChildren(el("span.faint", {}, "Translating…")); });
+    try {
+      const got = await post("/api/translate", { id: x.segment_id, extra: edited });
+      enGot = { ...got, extraFor: edited };
+      for (const [f, n] of Object.entries(EN)) {
+        const t = f === "text" && edited ? got.extra : got.by_field[f];
+        n.replaceChildren(t ? el("span", {}, t) : el("span.faint", {}, "(no translation)"));
+      }
+      engBtn.title = `English by ${got.model}, on this machine. A machine translation: a guide to the meaning, not a second transcript.`;
+    } catch (e) {
+      Object.values(EN).forEach((n) => n.replaceChildren(el("span.faint", {}, e.message)));
+    } finally { enBusy = false; }
+  }
+  editor.addEventListener("input", () => {                // the editor's English is for the text before this edit
+    if (EN.text && enGot) { EN.text.replaceChildren(el("span.faint", {}, "Edited: press T twice for the English of your edit.")); enGot = { ...enGot, extraFor: "\u0000" }; }
+  });
   const textbar = el("div.textbar", {},
     editable ? el("label.langrow", {}, "Language", langSel) : el("span.faint", {}, LANG[x.language] || x.language),
-    latinBtn);
+    el("span.tbtns", {}, latinBtn, engBtn));
   const texts = el("div.texts", {},
     el("div", {}, el("label", {}, x.label_source === "supplied" ? "Transcript (supplied, verified against the audio)" : "Transcript (what the dataset keeps)"),
-      editable ? [editor, edRom, langNote] : [el("div.t", { lang: x.language }, x.text || el("span.faint", {}, "(empty)")), rom(x.text)]),
+      editable ? [editor, edRom, en("text", x.text), langNote] : [el("div.t", { lang: x.language }, x.text || el("span.faint", {}, "(empty)")), rom(x.text), en("text", x.text)]),
     x.prisma_fixed_text != null && x.prisma_fixed_text !== x.text && el("div", {}, el("label", {}, `Prisma ${(x.prisma_model || "").replace("prisma-", "")} in the detected language: differences from the transcript marked`, use(x.prisma_fixed_text)),
-      el("div.t", { lang: x.language }, diffWords(x.text, x.prisma_fixed_text)), rom(x.prisma_fixed_text)),
+      el("div.t", { lang: x.language }, diffWords(x.text, x.prisma_fixed_text)), rom(x.prisma_fixed_text), en("prisma_fixed_text", x.prisma_fixed_text)),
     x.prisma_auto_text && x.prisma_auto_text !== x.text && el("div", {}, el("label", {}, `Prisma ${(x.prisma_auto_model || "").replace("prisma-", "")} choosing the language itself: differences marked`, use(x.prisma_auto_text)),
-      el("div.t", { lang: x.language }, diffWords(x.text, x.prisma_auto_text)), rom(x.prisma_auto_text)),
-    x.mms_text && el("div", {}, el("label", {}, "MMS, an independent model, hearing the audio on its own", use(x.mms_text)), el("div.t.mut", { lang: x.language }, diffWords(x.text, x.mms_text)), rom(x.mms_text)),
-    x.ic_text && x.ic_text !== x.text && el("div", {}, el("label", {}, "IndicConformer, a third independent model (AI4Bharat), hearing the audio on its own", use(x.ic_text)), el("div.t.mut", { lang: x.language }, diffWords(x.text, x.ic_text)), rom(x.ic_text)),
+      el("div.t", { lang: x.language }, diffWords(x.text, x.prisma_auto_text)), rom(x.prisma_auto_text), en("prisma_auto_text", x.prisma_auto_text)),
+    x.mms_text && el("div", {}, el("label", {}, "MMS, an independent model, hearing the audio on its own", use(x.mms_text)), el("div.t.mut", { lang: x.language }, diffWords(x.text, x.mms_text)), rom(x.mms_text), en("mms_text", x.mms_text)),
+    x.ic_text && x.ic_text !== x.text && el("div", {}, el("label", {}, "IndicConformer, a third independent model (AI4Bharat), hearing the audio on its own", use(x.ic_text)), el("div.t.mut", { lang: x.language }, diffWords(x.text, x.ic_text)), rom(x.ic_text), en("ic_text", x.ic_text)),
     x.supplied_text && x.label_source !== "supplied" && el("div", {}, el("label", {}, `Supplied transcript${x.supplied_source ? " from " + x.supplied_source : ""}: did not hold up (${(x.supplied_issues || []).map(reasonLabel).join(", ")})`),
-      el("div.t", { lang: x.supplied_language || x.language }, diffWords(x.text, x.supplied_text)), rom(x.supplied_text)),
+      el("div.t", { lang: x.supplied_language || x.language }, diffWords(x.text, x.supplied_text)), rom(x.supplied_text), en("supplied_text", x.supplied_text)),
     x.language_check && el("div", {}, el("label", {}, `Read again in ${LANG[x.language_check.supplied] || x.language_check.supplied}, the transcript's stated language: audio score ${x.language_check.score_supplied} against ${x.language_check.score_detected}${x.language_check.switched ? ", so the language was switched" : ", not enough to switch"}`),
       el("div.t", { lang: x.language_check.supplied }, x.language_check.text_supplied_language || x.language_check.text_detected_language || ""),
-      rom(x.language_check.text_supplied_language || x.language_check.text_detected_language)));
+      rom(x.language_check.text_supplied_language || x.language_check.text_detected_language),
+      en("language_check", x.language_check.text_supplied_language || x.language_check.text_detected_language)));
   setLatin(localStorage.getItem(LATIN) === "1");
+  if (localStorage.getItem(ENG) === "1") setEnglish(true);
   checkLang();
 
   const tierWord = { accept: "Accepted", review: "Needs a reviewer", reject: "Rejected" }[x.tier];
@@ -306,6 +336,7 @@ export async function segmentView(p, box, opts = {}) {
     if (k === " ") { e.preventDefault(); st.audio.paused ? st.audio.play() : st.audio.pause(); }
     else if (k === "a") decide("accept"); else if (k === "r") decide("reject"); else if (k === "u") decide(null);
     else if (k === "l") setLatin(!texts.classList.contains("latin"));
+    else if (k === "t") setEnglish(!texts.classList.contains("english"));
     else if (k === "j") go(1); else if (k === "k") go(-1); else if (k === "e") { e.preventDefault(); editor.focus(); } else if (/^[1-9]$/.test(k) && alts[+k - 1]) { e.preventDefault(); editor.value = alts[+k - 1]; editor.dispatchEvent(new Event("input")); }
   };
   addEventListener("keydown", keys);

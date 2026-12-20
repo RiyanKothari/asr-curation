@@ -225,6 +225,10 @@ dl.facts dd { margin: 0; }
 .btn[aria-pressed="true"] { background: var(--accent-soft, var(--review-soft)); border-color: var(--ink-3); }
 .texts .rom { display: none; font-size: 14.5px; line-height: 1.5; color: var(--ink-2); margin-top: 4px; overflow-wrap: anywhere; }
 .texts.latin .rom { display: block; }
+.texts .en { display: none; font-size: 14.5px; line-height: 1.5; color: var(--ink); margin-top: 4px; padding-left: 10px;
+  border-left: 2px solid var(--accent); }
+.texts.english .en { display: block; }
+.tbtns { display: inline-flex; gap: 8px; }
 .langnote:empty { display: none; }
 .langnote p { margin: 8px 0 0; font-size: 13.5px; color: var(--ink-2); }
 .langnote .warn { color: var(--review); display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }

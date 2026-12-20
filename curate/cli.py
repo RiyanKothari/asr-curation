@@ -144,6 +144,14 @@ def train_evidence(lang: list[str] = typer.Option(None, help="languages (default
     t.evidence(Run(config), langs=lang or None)
 
 
+@app.command("translate-model")
+def translate_model():
+    """Download the Indic-to-English model the review screen uses for its English view (IndicTrans2, 0.9 GB, once).
+    It is gated: accept its terms at huggingface.co/ai4bharat/indictrans2-indic-en-dist-200M with your HF_TOKEN's account."""
+    from . import translate
+    print(translate.download())
+
+
 @app.command()
 def site(out: str = typer.Option("site", help="folder to write (replaced if it is a previous site)"), config: str = "config.yaml",
          with_data: bool = typer.Option(False, "--with-data", help="include transcripts and audio: host only behind access control")):

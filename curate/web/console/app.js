@@ -50,6 +50,11 @@ async function snapshot(path, opts) {
       if (!f.ok) throw LIVE("This combination of languages");
       return f.json();
     }
+    if (route === "/api/translate") {              // English the snapshot was built with, for clips that have it
+      const f = await fetch(`data/${skey(`/api/translate?id=${JSON.parse(opts.body).id}`)}.json`);
+      if (f.ok) return f.json();
+      throw LIVE("English for this clip");
+    }
     throw LIVE({ "/api/handoff/build": "Building a bundle", "/api/handoff/train": "Training", "/api/decide": "Saving a decision",
       "/api/apply": "Applying decisions" }[route] || "This action");
   }

@@ -264,6 +264,17 @@ def make_handler(r: Run):
                     LOCK.release()
             if path in ("/api/handoff/preview", "/api/handoff/build", "/api/handoff/train"):
                 return self._handoff(path, self._body())
+            if path == "/api/translate":                      # English for one clip's versions, on this machine only
+                from . import api, translate
+                b = self._body()
+                x = api.segment(r, b.get("id")) if isinstance(b.get("id"), str) else None
+                if x is None:
+                    return self._json({"error": "no such segment"}, 404)
+                extra = b.get("extra")
+                try:
+                    return self._json(translate.for_segment(r, x, extra if isinstance(extra, str) and extra.strip() else None))
+                except translate.NotInstalled as e:
+                    return self._json({"error": str(e)}, 503)
             up = q.get("up", "")
             if path != "/ingest" or not re.fullmatch(r"[a-f0-9]{12}", up) or not (up_root / up).exists():
                 return self.send_error(400)
