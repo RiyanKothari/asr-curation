@@ -10,6 +10,8 @@ Its distinguishing feature is that it **measures its own quality** rather than a
 kinds are planted, known-answer audio is synthesised, and public benchmark sentences are used as a real-speech answer
 key. The results are produced by the run itself (`runs/<name>/REPORT.md`).
 
+**See it running: [asr-curation-console.vercel.app](https://asr-curation-console.vercel.app)**, a read-only snapshot of the console over the sample: every segment with its audio, transcripts, evidence and tier, the self-test, the training results and the *Train a model* builder (saving decisions and building bundles need the local console).
+
 **Start here: [SUBMISSION.md](SUBMISSION.md)**: the seven questions, the deliverables and the headline numbers on one page.
 
 **New in v2: [docs/V2.md](docs/V2.md).** `curate ingest` takes any outside audio or video with whatever transcripts
@@ -20,8 +22,8 @@ selections and measures whether the curation helped. Trained on this sample, our
 from in four of five languages (Bengali, Hindi, Gujarati, Tamil: 1.5-3.2 points of CER on a held-out conversation); a
 curated selection does not consistently beat a random one of the same size, so at this scale more audio matters more
 than purer labels. Details in the doc.
-Also new: personal numbers are cut from the text **and the audio** (8/8 on known-answer calls; Prisma no longer hears
-them). A DNSMOS speech-quality score marks clips fit for TTS / voice-to-voice training (1.83 h of the sample). Training
+Also new: personal numbers are cut from the text **and the audio** (18/18 on known-answer calls, read digit by digit or in
+groups; Prisma no longer hears them). A DNSMOS speech-quality score marks clips fit for TTS / voice-to-voice training (1.83 h of the sample). Training
 data is also exported as duration-bucketed NeMo tarred shards. How this compares with NeMo Curator, Emilia, AI4Bharat
 and the data vendors: [docs/LANDSCAPE.md](docs/LANDSCAPE.md).
 
@@ -131,7 +133,7 @@ segments stay in the manifest with their reason.
 - **Prisma can identify the language itself.** Its `indic-auto` mode returns `detected_language_code`, and answers with a
   newer model (`prisma-v3.0`) than language-code requests (`prisma-v2.5`). It is far better at Indian-language ID than
   the open-source VoxLingua107 on this kind of audio, so it became the strongest of the three language signals.
-- **Prisma writes numbers as words.** Not one digit in 2,954 transcripts: a number check that looks for digits sees
+- **Prisma writes numbers as words.** Not one digit in 2,553 transcripts from either version: a number check that looks for digits sees
   nothing. Spoken-number lexicons and a per-word acoustic check replace it.
 - **The independent model is often the one that is wrong.** MMS decodes without a language model, so on conversational
   speech its own transcript is frequently a phonetic guess while Prisma's text fits the audio well. Agreement is

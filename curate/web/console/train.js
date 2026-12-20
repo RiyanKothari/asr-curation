@@ -153,7 +153,9 @@ function listen(langs, bundle = null, evs = [["heldout", "Held-out call"], ["gol
     list.replaceChildren(el("div.skel"));
     const q = new URLSearchParams({ lang: st.lang, eval: st.ev, kind: st.kind, n: 8 });
     if (bundle) q.set("bundle", bundle);
-    const xs = await api(`/api/training/examples?${q}`);
+    let xs;
+    try { xs = await api(`/api/training/examples?${q}`); }
+    catch (e) { list.replaceChildren(el("p.empty", {}, e.message)); return; }   // a data-free snapshot has no clips
     if (!xs.length) { list.replaceChildren(el("p.empty", {}, st.kind === "better" ? "No clip improved here." : "No clip got worse here.")); return; }
     list.replaceChildren(...xs.map((x) => example(x, st.lang, bundle)));
   };
