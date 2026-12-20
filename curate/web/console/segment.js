@@ -1,6 +1,6 @@
 // One segment, with its evidence: the waveform, each transcript word placed where forced alignment says it is spoken,
 // coloured by how well the audio supports it, and the redacted spans blacked out. Also the review workflow.
-import { $, el, api, post, fmt, LANG, why, reasonLabel, toast, icon, ICON, segs, store, refreshNav } from "./app.js";
+import { $, el, api, post, fmt, LANG, why, reasonLabel, toast, icon, ICON, segs, store, refreshNav, media } from "./app.js";
 
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -71,7 +71,7 @@ function strip(seg, version) {
   // audio: fetched once, decoded for the waveform, and played from the same bytes
   (async () => {
     try {
-      const r = await fetch(`/api/audio?id=${encodeURIComponent(seg.segment_id)}&v=${version}`);
+      const r = await fetch(media(`/api/audio?id=${encodeURIComponent(seg.segment_id)}&v=${version}`));
       if (!r.ok) throw new Error(r.status);
       const buf = await r.arrayBuffer();
       if (dead) return;

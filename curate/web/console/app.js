@@ -33,7 +33,51 @@ export const ICON = {
   undo: "M9 7L4 12l5 5M4 12h11a5 5 0 010 10h-2", next: "M9 6l6 6-6 6", prev: "M15 6l-6 6 6 6",
 };
 
+// ── snapshot mode (curate site): the same pages, answered from files, read-only ──────────────────────────────────
+export const STATIC = window.CURATE_STATIC || null;
+const skey = (p) => p.replace(/^\//, "").replace(/[^A-Za-z0-9_.-]/g, "_");
+class SnapshotOnly extends Error {}
+const LIVE = (what) => new SnapshotOnly(`${what} needs the live console. This is a read-only snapshot; run curate serve on the machine that holds the data.`);
+let MEDIA = null;
+async function snapshot(path, opts) {
+  const [route, qs] = path.split("?");
+  const q = new URLSearchParams(qs || "");
+  if (opts?.method === "POST") {
+    if (route === "/api/handoff/preview") {
+      const s = JSON.parse(opts.body).spec || {};
+      if (s.min_p_good || s.tts_only || s.max_minutes) throw LIVE("This filter");
+      const f = await fetch(`data/${skey(`/preview/${[...s.langs].sort().join("-")}_${s.tiers}_${s.third_ear ? 1 : 0}`)}.json`);
+      if (!f.ok) throw LIVE("This combination of languages");
+      return f.json();
+    }
+    throw LIVE({ "/api/handoff/build": "Building a bundle", "/api/handoff/train": "Training", "/api/decide": "Saving a decision",
+      "/api/apply": "Applying decisions" }[route] || "This action");
+  }
+  if (route === "/job") throw LIVE("This job");
+  if (route === "/api/audioset") {                 // one file per set, filtered and paged here as the server would
+    const f = await fetch(`data/${skey(`/api/audioset-all?set=${q.get("set")}`)}.json`);
+    if (!f.ok) throw LIVE("Listening to this set");
+    const d = await f.json(), v = q.get("verdict"), l = q.get("lang"), o = +q.get("offset") || 0, n = +q.get("limit") || 100;
+    const got = d.clips.filter((c) => (!v || c.verdict === v) && (!l || c.language === l));
+    return { set: d.set, total: got.length, clips: got.slice(o, o + n) };
+  }
+  const f = await fetch(`data/${skey(path)}.json`);
+  if (!f.ok) throw LIVE(STATIC.with_data ? "This view" : "This view shows transcripts or audio, so it");
+  return f.json();
+}
+/** An audio URL as the live console names it, mapped to the snapshot's file. */
+export function media(u) {
+  if (!STATIC) return u;
+  const [route, qs] = u.split("?"); const q = new URLSearchParams(qs || "");
+  if (route === "/api/audio") return `media/seg/${q.get("id")}.ogg`;
+  if (route === "/api/training/audio") return `media/train/${q.get("lang")}/${q.get("id")}.ogg`;
+  if (route === "/api/setaudio") return MEDIA?.[q.get("set")]?.[q.get("id")] || "";
+  return u;
+}
+if (STATIC) fetch("data/media-map.json").then((r) => r.ok && r.json()).then((m) => { MEDIA = m || {}; }).catch(() => {});
+
 export async function api(path, opts) {
+  if (STATIC) return snapshot(path, opts);
   const r = await fetch(path, opts);
   const ct = r.headers.get("Content-Type") || "";
   const body = ct.includes("json") ? await r.json() : await r.text();
@@ -43,7 +87,7 @@ export async function api(path, opts) {
 export const post = (path, data) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
 
 export const fmt = {
-  h: (h) => !h ? "–" : h >= 1 ? `${h.toFixed(2)} h` : h * 60 < 1 ? "under 1 min" : `${Math.round(h * 60)} min`,
+  h: (h) => !h ? "–" : h >= 1 ? `${h.toFixed(2)} h` : h * 60 < 1 ? "<1 min" : `${Math.round(h * 60)} min`,
   s: (s) => `${s.toFixed(1)} s`,
   pct: (x, d = 1) => x == null ? "–" : `${(x * 100).toFixed(d)}%`,
   n: (x) => x == null ? "–" : Number(x).toLocaleString("en-IN"),
@@ -125,7 +169,7 @@ export async function render() {
   if (cleanup) { cleanup(); cleanup = null; }
   const nav = p.name === "segment" ? "segments" : (routes[p.name] ? p.name || "overview" : "overview");
   document.querySelectorAll(".nav a").forEach((a) => a.dataset.route === nav ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
-  $("#side").classList.remove("open"); $("#menu").setAttribute("aria-expanded", "false");
+  if ($("#side").classList.contains("open")) drawer(false);
   const box = el("div.view");
   main.replaceChildren(box);
   box.append(loading());
@@ -134,10 +178,24 @@ export async function render() {
       box.replaceChildren(); cleanup = (await view(p, box)) || null;
       if (QFOR[p.name] && routes[p.name] === view) questionPanels(QFOR[p.name], p.name).then((w) => box.isConnected && box.append(w)).catch(console.error);
     }
-    catch (e) { console.error(e); box.replaceChildren(failed(e, run)); }
+    catch (e) {
+      if (e instanceof SnapshotOnly) { box.replaceChildren(el("div.empty.snap", {}, el("h1", {}, "Not in this snapshot"), el("p", {}, e.message),
+        el("a.btn", { href: "#/" }, "Back to the overview"))); return; }
+      console.error(e); box.replaceChildren(failed(e, run));
+    }
   };
   await run();
 }
+// every table scrolls inside its own labelled region, so a wide table never widens the page
+function wrapTables(root) {
+  for (const t of root.querySelectorAll("table")) {
+    if (t.parentElement?.classList.contains("scroll") || t.closest(".scroll")) continue;
+    const h = t.closest("section, details, .panel, .view")?.querySelector("h1, h2, h3, summary");
+    const w = el("div.scroll", { role: "region", "aria-label": (h?.textContent || "Table").trim().slice(0, 80) });
+    t.replaceWith(w); w.append(t);
+  }
+}
+new MutationObserver(() => wrapTables(main)).observe(main, { childList: true, subtree: true });
 addEventListener("hashchange", () => { render(); main.focus({ preventScroll: true }); scrollTo(0, 0); });
 
 // ── shell ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -150,11 +208,40 @@ $("#theme").addEventListener("click", () => {
   document.documentElement.dataset.theme = t; localStorage.setItem("curate-theme", t); themeLabel();
   dispatchEvent(new Event("themechange"));
 });
-$("#menu").addEventListener("click", () => {
-  const open = $("#side").classList.toggle("open");
+// sections: a drawer on narrow screens; on wide ones a sidebar that can be hidden ([ toggles it) and stays as left
+const narrow = matchMedia("(max-width: 860px)");
+function drawer(open) {
+  $("#side").classList.toggle("open", open);
   $("#menu").setAttribute("aria-expanded", String(open));
+  $("#scrim").hidden = !open;
+  document.body.classList.toggle("locked", open);
+  if (open) $(".nav a[aria-current]")?.focus() || $(".nav a")?.focus();
+}
+function setNav(hidden, focus = true) {
+  document.documentElement.dataset.nav = hidden ? "hidden" : "shown";
+  localStorage.setItem("curate-nav", hidden ? "hidden" : "shown");
+  $("#show-nav").setAttribute("aria-expanded", String(!hidden));
+  if (focus) (hidden ? $("#show-nav") : $("#hide-nav")).focus();
+}
+$("#menu").addEventListener("click", () => drawer(!$("#side").classList.contains("open")));
+$("#scrim").addEventListener("click", () => drawer(false));
+$("#hide-nav").addEventListener("click", () => narrow.matches ? drawer(false) : setNav(true));
+$("#show-nav").addEventListener("click", () => setNav(false));
+narrow.addEventListener("change", () => drawer(false));
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("#side").classList.contains("open")) { drawer(false); $("#menu").focus(); return; }
+  if (e.key !== "[" || e.ctrlKey || e.metaKey || e.altKey || e.target.matches("input, textarea, select, [contenteditable]")) return;
+  e.preventDefault();
+  if (narrow.matches) drawer(!$("#side").classList.contains("open"));
+  else setNav(document.documentElement.dataset.nav !== "hidden");
 });
+setNav(document.documentElement.dataset.nav === "hidden", false);
 themeLabel();
+if (STATIC) {
+  $("#run").textContent = `Snapshot, ${STATIC.built}`;
+  $(".side .foot").prepend(el("p.snapnote", {}, STATIC.with_data ? "Read-only snapshot with the dataset." : "Read-only snapshot: aggregates only, no transcripts or audio."));
+  document.querySelector('.nav a[data-route="ingest"]')?.remove();
+}
 
 export async function refreshNav() {
   try {
@@ -180,8 +267,10 @@ async function overview(p, box) {
   box.append(
     el("p.lede", {}, el("b", {}, fmt.h(T.accept.h)), ` of ${fmt.h(all)} is ready to train on. `,
       el("b", {}, fmt.n(o.queue.pending)), ` segments (${fmt.h(o.queue.minutes / 60)}) wait for a reviewer; the queue starts with the ones a decision changes most.`),
-    el("div.actions", {}, el("a.btn.primary", { href: "#/review" }, "Start reviewing"),
-      el("a.btn", { href: "#/segments" }, `Browse all ${fmt.n(o.segments)} segments`)),
+    STATIC && !STATIC.with_data
+      ? el("div.actions", {}, el("a.btn.primary", { href: "#/training" }, "See what it trains"), el("a.btn", { href: "#/handoff" }, "Train a model on it"))
+      : el("div.actions", {}, el("a.btn.primary", { href: "#/review" }, "Start reviewing"),
+        el("a.btn", { href: "#/segments" }, `Browse all ${fmt.n(o.segments)} segments`)),
   );
 
   // the ledger: each language's hours by tier, on one scale

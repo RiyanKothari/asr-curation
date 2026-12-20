@@ -7,6 +7,15 @@ that holds the data and is reachable from nowhere else. No page, font or script 
 python -m curate.cli serve --config config.yaml
 ```
 
+The sections sit in a sidebar. Hide it with the button beside the name or the <kbd>[</kbd> key (the choice is
+remembered); on a narrow window it becomes a drawer that <kbd>Esc</kbd> or a click outside closes. Every table scrolls
+inside its own region, so no page scrolls sideways.
+
+A read-only copy for a web host: `python -m curate.cli site --out site` writes the console with every page answered
+from files. By default it holds aggregates only, and the build fails if any transcript, Indic-script text, audio or
+local path would go out. `--with-data` adds every segment, its transcript and its audio (Opus), for hosting behind
+access control only.
+
 | Section | What it is for |
 |---|---|
 | **Overview** | One sentence: how much is ready to train on, and how much waits for a person. Hours by language and tier, how far to trust the labels (self-test numbers), why segments were held back, which to review next, and pipeline speed on this machine. |

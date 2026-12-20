@@ -57,13 +57,25 @@ p { margin: 0 0 10px; max-width: 72ch; }
 svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
 /* ── shell ─────────────────────────────────────────────── */
-.shell { display: grid; grid-template-columns: 224px 1fr; min-height: 100%; }
-.shell > div { min-width: 0; }                    /* wide tables scroll inside their panel, not the page */
+.shell { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100%; }
+.shell > .content { min-width: 0; }               /* wide tables scroll inside their panel, not the page */
+:root[data-nav="hidden"] .shell { grid-template-columns: minmax(0, 1fr); }
+:root[data-nav="hidden"] .side { display: none; }
+.brand { position: relative; }
+.icononly { padding: 6px; }
+#hide-nav { margin-left: auto; align-self: center; border-color: transparent; }
+#hide-nav:hover { border-color: var(--line); }
+.showside { display: none; position: fixed; top: 16px; left: 16px; z-index: 15; background: var(--raise); }
+:root[data-nav="hidden"] .showside { display: inline-flex; }
+:root[data-nav="hidden"] main { padding-left: 72px; margin: 0 auto; }
+.scrim { position: fixed; inset: 0; background: rgb(0 0 0 / .4); z-index: 19; animation: fade .18s var(--ease); }
+@keyframes fade { from { opacity: 0; } }
+body.locked { overflow: hidden; }
 .side { background: var(--panel); border-right: 1px solid var(--line); padding: 18px 12px; position: sticky; top: 0;
   height: 100vh; display: flex; flex-direction: column; gap: 18px; }
-.brand { display: flex; align-items: baseline; gap: 8px; padding: 0 8px; }
+.brand { display: flex; align-items: baseline; gap: 8px; padding: 0 0 0 8px; }
 .brand b { font-size: 17px; font-weight: 650; letter-spacing: -0.02em; }
-.brand span { font-size: 12px; color: var(--ink-3); }
+.brand span { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .nav { display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
 .nav .grp { display: flex; flex-direction: column; gap: 1px; }
 .nav .grp > span { font-size: 12px; color: var(--ink-3); padding: 0 8px 4px; }
@@ -81,14 +93,18 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 .topbar { display: none; }
 main:focus { outline: none; }                     /* focused by the router so screen readers start at the new view */
 main { min-width: 0; padding: 28px 36px 80px; max-width: 1280px; width: 100%; }
-.view { animation: viewIn .22s var(--ease); }
-@keyframes viewIn { from { opacity: 0; transform: translateY(4px); } }
+.view { animation: viewIn .16s ease-out; }
+@keyframes viewIn { from { opacity: 0; } }
 
 @media (max-width: 860px) {
   .shell { grid-template-columns: 1fr; }
   .side { position: fixed; inset: 0 auto 0 0; width: 260px; z-index: 20; transform: translateX(-100%);
     transition: transform .26s var(--ease); box-shadow: 0 10px 40px rgb(0 0 0 / .2); }
   .side.open { transform: none; }
+  :root[data-nav] .side { display: flex; }
+  :root[data-nav] .showside { display: none; }
+  :root[data-nav] main { padding-left: 16px; }
+  .filters { top: 65px; }
   .topbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line);
     position: sticky; top: 0; background: var(--paper); z-index: 10; }
   .topbar button { min-height: 44px; min-width: 44px; justify-content: center; }
@@ -99,7 +115,7 @@ main { min-width: 0; padding: 28px 36px 80px; max-width: 1280px; width: 100%; }
 .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin-bottom: 18px; }
 .lede { font-size: 22px; line-height: 1.4; max-width: 46ch; letter-spacing: -0.01em; font-weight: 450; text-wrap: pretty; }
 .lede b { font-weight: 650; }
-.btn { display: inline-flex; align-items: center; gap: 8px; border-radius: var(--r); padding: 8px 14px; cursor: pointer;
+.btn { display: inline-flex; align-items: center; gap: 8px; border-radius: var(--r); padding: 8px 14px; cursor: pointer; text-decoration: none;
   border: 1px solid var(--line-2); background: var(--raise); color: var(--ink); min-height: 36px;
   transition: background .15s var(--ease), border-color .15s var(--ease), transform .1s var(--ease); }
 .btn:hover { border-color: var(--ink-3); }
@@ -117,7 +133,7 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line-2); border-bottom-wid
 table { border-collapse: collapse; width: 100%; }
 th { text-align: left; font-weight: 500; font-size: 12.5px; color: var(--ink-3); padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
-td.r, th.r { text-align: right; }
+td.r, th.r { text-align: right; white-space: nowrap; }
 tr.link { cursor: pointer; transition: background .12s var(--ease); }
 tr.link:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
 .panel { background: var(--raise); border: 1px solid var(--line); border-radius: 8px; padding: 18px 20px; }
@@ -273,7 +289,7 @@ dl.lines { display: grid; grid-template-columns: 150px 1fr; gap: 6px 14px; margi
 dl.lines dt { color: var(--ink-3); font-size: 12.5px; padding-top: 4px; }
 dl.lines dd { margin: 0; font-size: 17px; line-height: 1.55; }
 .wrong { background: var(--reject-soft); color: var(--reject); border-radius: 3px; padding: 0 2px; }
-.scroll { overflow-x: auto; }
+.scroll { overflow-x: auto; max-width: 100%; }
 table.fairt td { white-space: nowrap; }
 .fair { font-size: 13px; padding: 1px 0; }
 .fair b { font-weight: 650; }
@@ -338,3 +354,5 @@ ul.notes { margin: 0; padding-left: 16px; font-size: 12.5px; color: var(--ink-2)
 .cmd code { font: 13px var(--mono); background: var(--panel); border-radius: var(--r); padding: 7px 10px; }
 pre.readme { white-space: pre-wrap; font: 12.5px/1.5 var(--mono); background: var(--panel); padding: 12px 14px; border-radius: var(--r); max-height: 420px; overflow: auto; }
 .results h3 { margin-top: 8px; }
+.snapnote { margin: 0; font-size: 12px; line-height: 1.4; color: var(--ink-2); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px; }
+.empty.snap h1 { margin-bottom: 8px; }

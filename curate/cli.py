@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import json
 import time
+from pathlib import Path
 
 import typer
 
@@ -141,6 +142,15 @@ def train_evidence(lang: list[str] = typer.Option(None, help="languages (default
     """Clip-by-clip evidence for trained languages: untrained vs trained output on held-out and gold audio."""
     from . import train as t
     t.evidence(Run(config), langs=lang or None)
+
+
+@app.command()
+def site(out: str = typer.Option("site", help="folder to write (replaced if it is a previous site)"), config: str = "config.yaml",
+         with_data: bool = typer.Option(False, "--with-data", help="include transcripts and audio: host only behind access control")):
+    """The console as a static, read-only snapshot for a web host."""
+    from .site import build
+    info = build(Run(config), Path(out), with_data=with_data, log=typer.echo)
+    typer.echo(json.dumps(info))
 
 
 @app.command("third-ear")

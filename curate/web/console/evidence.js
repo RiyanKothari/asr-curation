@@ -1,6 +1,6 @@
 // Evidence views: every audio set explained and every clip reviewable; the seven assignment questions with the
 // measurements behind each answer. Data comes from curate/audiosets.py; nothing goes through innerHTML.
-import { el, api, fmt, LANG } from "./app.js";
+import { el, api, fmt, LANG, media } from "./app.js";
 
 const KIND = { curated: "Data being curated", test: "Test set", benchmark: "Benchmark", retired: "Retired experiment" };
 const VERDICT = { right: "Right", wrong: "Wrong", accept: "Accepted", review: "Review", reject: "Rejected", "n/a": "No verdict" };
@@ -53,7 +53,7 @@ async function oneSet(p, box) {
   const now = el("p.mut", {}, "Choose a clip to hear it.");
   box.append(el("div.panel", { style: { position: "sticky", top: "0", zIndex: 2 } }, now, player));
   const play = (c) => {
-    player.src = `/api/setaudio?set=${encodeURIComponent(id)}&id=${encodeURIComponent(c.id)}`;
+    player.src = media(`/api/setaudio?set=${encodeURIComponent(id)}&id=${encodeURIComponent(c.id)}`);
     player.play().catch(() => {});
     now.replaceChildren(el("b", {}, c.id), " · ", c.why);
   };

@@ -1,6 +1,6 @@
 // Training evidence (did the curated data train a better model, and how) and the hand-off builder (send a selection of
 // the dataset to any model). Data never goes through innerHTML.
-import { el, sv, api, post, fmt, LANG, toast } from "./app.js";
+import { el, sv, api, post, fmt, LANG, toast, media } from "./app.js";
 
 const L = (c) => LANG[c] || c;
 const pts = (d) => Math.abs(d) < 0.0005 ? "0.0" : `${d > 0 ? "+" : "−"}${Math.abs(d * 100).toFixed(1)}`;
@@ -141,7 +141,7 @@ function clipBars(runs) {
     wrap.append(el("div.crow", {}, el("span.who", {}, `${L(r.lang)} `, el("span.faint", {}, ev === "gold" ? "known-answer" : "held-out")),
       el("div.bar.tall", { role: "img", "aria-label": `${s.better} better, ${s.same} same, ${s.worse} worse of ${s.n}` },
         el("i.a", { style: { width: pc(s.better) } }), el("i.same", { style: { width: pc(s.same) } }), el("i.x", { style: { width: pc(s.worse) } })),
-      el("span.num", {}, el("b.good", {}, s.better), " better · ", s.same, " same · ", el("b.bad", {}, s.worse), " worse")));
+      el("span.num", {}, el("b.good", {}, s.better), " better, ", s.same, " same, ", el("b.bad", {}, s.worse), " worse")));
   }
   return wrap;
 }
@@ -172,7 +172,7 @@ function example(x, lang, bundle) {
   return el("article.ex", {},
     el("div.exhead", {}, el("span.id", {}, x.id),
       el("span", { class: `delta ${d < 0 ? "good" : "bad"}` }, `CER ${fmt.pct(x.cer_base, 0)} → ${fmt.pct(x.cer_trained, 0)}`),
-      el("audio", { controls: true, preload: "none", src: `/api/training/audio?${q}` })),
+      el("audio", { controls: true, preload: "none", src: media(`/api/training/audio?${q}`), "aria-label": `Audio of ${x.id}` })),
     el("dl.lines", {},
       el("dt", {}, "Label"), el("dd.indic", {}, x.label),
       el("dt", {}, "MMS as released"), el("dd.indic", {}, b.nodes),
@@ -336,7 +336,7 @@ function sumCard(s) {
   for (const l of s.languages) for (const k of Object.keys(tot)) tot[k] += l[k].min;
   const all = tot.train + tot.validation + tot.test || 1;
   return [
-    el("div.big", {}, el("b", {}, fmt.h(s.hours)), el("span", {}, `${fmt.n(s.segments)} segments · ${s.languages.length} language${s.languages.length === 1 ? "" : "s"}`)),
+    el("div.big", {}, el("b", {}, fmt.h(s.hours)), el("span", {}, `${fmt.n(s.segments)} segments in ${s.languages.length} language${s.languages.length === 1 ? "" : "s"}`)),
     el("div.bar.tall.splits", { role: "img", "aria-label": `train ${Math.round(tot.train)} min, validation ${Math.round(tot.validation)}, test ${Math.round(tot.test)}` },
       el("i.tr", { style: { width: `${(100 * tot.train) / all}%` } }), el("i.va", { style: { width: `${(100 * tot.validation) / all}%` } }), el("i.te", { style: { width: `${(100 * tot.test) / all}%` } })),
     el("div.legend", {}, el("span", {}, el("i.sw.tr"), `train ${Math.round(tot.train)} min`), el("span", {}, el("i.sw.va"), `validation ${Math.round(tot.validation)}`), el("span", {}, el("i.sw.te"), `test ${Math.round(tot.test)}`)),
@@ -348,7 +348,7 @@ function sumCard(s) {
         s.measured ? el("div", {}, el("b", {}, fmt.pct(s.measured.accept_off)), el("span.faint.small", {}, ` measured on ${s.measured.n} accepted known-answer clips`)) : null,
         el("div", {}, el("b", {}, s.expected_wrong == null ? "–" : fmt.pct(s.expected_wrong)), el("span.faint.small", {}, " estimated for this selection")),
         el("div.faint.small", {}, "Off means more than 10% of characters wrong. The estimate applies the self-test's calibration to real calls it was not fitted on: treat it as rough.")),
-      el("dt", {}, "Tiers"), el("dd", {}, Object.entries(s.tiers).map(([k, v]) => `${k.replace("_", " ")} ${v}`).join(" · "))),
+      el("dt", {}, "Tiers"), el("dd", {}, Object.entries(s.tiers).map(([k, v]) => `${k.replace("_", " ")} ${v}`).join(", "))),
     s.notes.length ? el("ul.notes", {}, s.notes.map((n) => el("li", {}, n))) : null,
   ];
 }
