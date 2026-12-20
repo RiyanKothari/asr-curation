@@ -1,6 +1,6 @@
 // One segment, with its evidence: the waveform, each transcript word placed where forced alignment says it is spoken,
 // coloured by how well the audio supports it, and the redacted spans blacked out. Also the review workflow.
-import { $, el, api, post, fmt, LANG, why, reasonLabel, toast, icon, ICON, segs, store, refreshNav, media } from "./app.js";
+import { $, el, api, post, fmt, LANG, why, reasonLabel, toast, icon, ICON, segs, store, refreshNav, media, STATIC } from "./app.js";
 import { romanise, convertScript, mainScript, LANG_SCRIPT, SCRIPTS, SCRIPT_NAME } from "./translit.js";
 
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -348,11 +348,12 @@ function applyButton() {
     b.disabled = true; b.textContent = "Folding decisions into the dataset…";
     try {
       const r = await post("/api/apply", {});
-      toast(`${r.applied} decisions applied; ${r.labels_kept ?? 0} reviewer labels now calibrate the next self-test.`);
+      toast(r.downloaded ? `Downloaded decisions.json (${r.applied} decisions). Fold them in with: python -m curate.cli apply-review decisions.json`
+        : `${r.applied} decisions applied; ${r.labels_kept ?? 0} reviewer labels now calibrate the next self-test.`);
       store.segs = null; refreshNav(); location.hash = "#/review"; dispatchEvent(new HashChangeEvent("hashchange"));
     } catch (e) { toast(e.message); b.disabled = false; b.textContent = "Apply decisions"; }
   } }, "Apply decisions");
-  api("/api/decisions").then((d) => { const n = Object.keys(d).length; b.textContent = n ? `Apply ${n} decision${n > 1 ? "s" : ""} to the dataset` : "No decisions to apply"; b.disabled = !n; });
+  api("/api/decisions").then((d) => { const n = Object.keys(d).length; b.textContent = n ? (STATIC ? `Download ${n} decision${n > 1 ? "s" : ""}` : `Apply ${n} decision${n > 1 ? "s" : ""} to the dataset`) : "No decisions yet"; b.disabled = !n; });
   return b;
 }
 

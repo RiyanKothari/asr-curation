@@ -55,6 +55,20 @@ async function snapshot(path, opts) {
       if (f.ok) return f.json();
       throw LIVE("English for this clip");
     }
+    if (route === "/api/decide") {               // online review: decisions live in this browser until downloaded
+      const b = JSON.parse(opts.body), d = localDec();
+      if (b.decision === "accept" || b.decision === "reject")
+        d[b.id] = { decision: b.decision, ...(b.text ? { text: b.text } : {}), ...(b.language ? { language: b.language } : {}) };
+      else delete d[b.id];
+      localStorage.setItem(DKEY, JSON.stringify(d));
+      return { decided: Object.keys(d).length };
+    }
+    if (route === "/api/apply") {                // hand the decisions over as the file `curate apply-review` reads
+      const d = localDec(), a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 1)], { type: "application/json" }));
+      a.download = "decisions.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      return { applied: Object.keys(d).length, downloaded: true };
+    }
     throw LIVE({ "/api/handoff/build": "Building a bundle", "/api/handoff/train": "Training", "/api/decide": "Saving a decision",
       "/api/apply": "Applying decisions" }[route] || "This action");
   }
@@ -66,10 +80,16 @@ async function snapshot(path, opts) {
     const got = d.clips.filter((c) => (!v || c.verdict === v) && (!l || c.language === l));
     return { set: d.set, total: got.length, clips: got.slice(o, o + n) };
   }
+  if (route === "/api/decisions") return localDec();
   const f = await fetch(`data/${skey(path)}.json`);
   if (!f.ok) throw LIVE(STATIC.with_data ? "This view" : "This view shows transcripts or audio, so it");
-  return f.json();
+  const j = await f.json(), d = localDec();
+  if (route === "/api/segments") return j.map((x) => ({ ...x, decided: d[x.segment_id]?.decision || x.decided }));
+  if (route === "/api/segment") return { ...j, decision: d[j.segment_id] || null };
+  return j;
 }
+const DKEY = "curate-decisions";
+const localDec = () => { try { return JSON.parse(localStorage.getItem(DKEY) || "{}"); } catch { return {}; } };
 /** An audio URL as the live console names it, mapped to the snapshot's file. */
 export function media(u) {
   if (!STATIC) return u;
@@ -244,7 +264,7 @@ setNav(document.documentElement.dataset.nav === "hidden", false);
 themeLabel();
 if (STATIC) {
   $("#run").textContent = `Snapshot, ${STATIC.built}`;
-  $(".side .foot").prepend(el("p.snapnote", {}, STATIC.with_data ? "Read-only snapshot with the dataset." : "Read-only snapshot: aggregates only, no transcripts or audio."));
+  $(".side .foot").prepend(el("p.snapnote", {}, STATIC.with_data ? "Online snapshot with the dataset. Review decisions stay in this browser until you download them." : "Read-only snapshot: aggregates only, no transcripts or audio."));
 }
 
 export async function refreshNav() {
