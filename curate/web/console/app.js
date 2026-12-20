@@ -37,9 +37,17 @@ export const ICON = {
 export const STATIC = window.CURATE_STATIC || null;
 const skey = (p) => p.replace(/^\//, "").replace(/[^A-Za-z0-9_.-]/g, "_");
 class SnapshotOnly extends Error {}
-const LIVE = (what) => new SnapshotOnly(`${what} needs the live console. This is a read-only snapshot; run curate serve on the machine that holds the data.`);
+// the live console (curate serve behind a tunnel), when one is running: live.json next to the snapshot names it
+export let LIVE_URL = null;
+const liveReady = window.CURATE_STATIC ? fetch("live.json").then((r) => r.ok ? r.json() : null).then((j) => { LIVE_URL = j?.url || null; }).catch(() => {}) : Promise.resolve();
+export const liveLink = (label = "Open this on the live console") => LIVE_URL &&
+  el("a.btn.primary", { href: `${LIVE_URL}/console/${location.hash}`, target: "_blank", rel: "noopener" }, label);
+const LIVE = (what) => new SnapshotOnly(LIVE_URL
+  ? `${what} runs on the live console (it asks for the reviewer password): ${LIVE_URL}/console/${location.hash}`
+  : `${what} needs the live console. This is a read-only snapshot; run curate serve on the machine that holds the data.`);
 let MEDIA = null;
 async function snapshot(path, opts) {
+  await liveReady;
   const [route, qs] = path.split("?");
   const q = new URLSearchParams(qs || "");
   if (opts?.method === "POST") {
@@ -204,8 +212,9 @@ export async function render() {
       if (QFOR[p.name] && routes[p.name] === view) questionPanels(QFOR[p.name], p.name).then((w) => box.isConnected && box.append(w)).catch(console.error);
     }
     catch (e) {
-      if (e instanceof SnapshotOnly) { box.replaceChildren(el("div.empty.snap", {}, el("h1", {}, "Not in this snapshot"), el("p", {}, e.message),
-        el("a.btn", { href: "#/" }, "Back to the overview"))); return; }
+      if (e instanceof SnapshotOnly) { box.replaceChildren(el("div.empty.snap", {}, el("h1", {}, LIVE_URL ? "On the live console" : "Not in this snapshot"),
+        el("p", {}, LIVE_URL ? "This page needs the machine that holds the data. It is online now:" : e.message),
+        el("div.actions", {}, liveLink(), el("a.btn", { href: "#/" }, "Back to the overview")))); return; }
       console.error(e); box.replaceChildren(failed(e, run));
     }
   };
@@ -420,8 +429,13 @@ async function segments(p, box) {
 
 // ── ingest ───────────────────────────────────────────────────────────────────────────────────────────────────────
 async function ingest(p, box) {
-  if (STATIC) {                       // a static host has no server to process audio: say how to do it
-    box.append(el("div.head", {}, el("h1", {}, "Add data")),
+  if (STATIC) {                       // a static host has no server to process audio: send people to the live console
+    const live = await fetch("live.json").then((r) => r.ok ? r.json() : null).catch(() => null);
+    if (live?.url) box.append(el("div.head", {}, el("h1", {}, "Add data")),
+      el("p", {}, "Uploads run on the live console, which processes each recording on the machine that holds the data."),
+      el("p", {}, el("a.btn.primary", { href: `${live.url}/console/#/ingest`, target: "_blank", rel: "noopener" }, "Open Add data on the live console")),
+      el("p.mut", {}, "It asks for the reviewer password. If it does not open, the machine is offline; the steps below work on any machine."));
+    box.append(live?.url ? el("h2", {}, "Run it yourself") : el("div.head", {}, el("h1", {}, "Add data")),
       el("p", {}, "Uploading runs on the live console, because every new recording is segmented, transcribed by Prisma and checked against its audio on the machine that holds the data."),
       el("ol", {}, el("li", {}, "Clone github.com/RiyanKothari/asr-curation and install it (README, Run it)."),
         el("li", {}, "Put GNANI_API_KEY in .env, then run: python -m curate.cli serve"),

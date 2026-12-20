@@ -1,6 +1,7 @@
 // Training evidence (did the curated data train a better model, and how) and the hand-off builder (send a selection of
 // the dataset to any model). Data never goes through innerHTML.
-import { el, sv, api, post, fmt, LANG, toast, media } from "./app.js";
+import { el, sv, api, post, fmt, LANG, toast, media, STATIC, LIVE_URL } from "./app.js";
+const openLive = () => { if (STATIC && LIVE_URL) window.open(`${LIVE_URL}/console/#/handoff`, "_blank", "noopener"); };
 
 const L = (c) => LANG[c] || c;
 const pts = (d) => Math.abs(d) < 0.0005 ? "0.0" : `${d > 0 ? "+" : "−"}${Math.abs(d * 100).toFixed(1)}`;
@@ -293,7 +294,7 @@ export async function handoff(p, box) {
       const b = await post("/api/handoff/build", { spec, target: st.target, name: st.name,
         params: { model: st.model || undefined, epochs: st.epochs || undefined, lr: st.lr || undefined } });
       toast(`Built ${b.name}`); showBundle(out, b); drawBundles();
-    } catch (e) { toast(e.message); } finally { go.disabled = false; }
+    } catch (e) { openLive(); toast(e.message); } finally { go.disabled = false; }
   } }, "Build the bundle");
   left.append(step(3, "The bundle", "Written inside this run's folder. The audio is linked, not copied, so it costs no disk.",
     el("div.actions", {}, nameIn, go), out));
@@ -377,7 +378,7 @@ function showBundle(out, b) {
           break;
         }
       }
-    } catch (e) { toast(e.message); } finally { trainBtn.disabled = false; }
+    } catch (e) { openLive(); toast(e.message); } finally { trainBtn.disabled = false; }
   } }, b.trained?.length ? "Train here again" : "Train here") : null;
   if (b.trained?.length) {
     res.append(el("h3", {}, "Trained here"), el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Language"), el("th.r", {}, "Training min"),

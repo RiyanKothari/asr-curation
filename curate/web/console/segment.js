@@ -1,6 +1,6 @@
 // One segment, with its evidence: the waveform, each transcript word placed where forced alignment says it is spoken,
 // coloured by how well the audio supports it, and the redacted spans blacked out. Also the review workflow.
-import { $, el, api, post, fmt, LANG, why, reasonLabel, toast, icon, ICON, segs, store, refreshNav, media, STATIC } from "./app.js";
+import { $, el, api, post, fmt, LANG, why, reasonLabel, toast, icon, ICON, segs, store, refreshNav, media, STATIC, LIVE_URL } from "./app.js";
 import { romanise, convertScript, mainScript, LANG_SCRIPT, SCRIPTS, SCRIPT_NAME } from "./translit.js";
 
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -276,7 +276,9 @@ export async function segmentView(p, box, opts = {}) {
       }
       engBtn.title = `English by ${got.model}, on this machine. A machine translation: a guide to the meaning, not a second transcript.`;
     } catch (e) {
-      Object.values(EN).forEach((n) => n.replaceChildren(el("span.faint", {}, e.message)));
+      Object.values(EN).forEach((n) => n.replaceChildren(LIVE_URL
+        ? el("span.faint", {}, "English is translated on the live console: ", el("a", { href: `${LIVE_URL}/console/${location.hash}`, target: "_blank", rel: "noopener" }, "open this clip there"))
+        : el("span.faint", {}, e.message)));
     } finally { enBusy = false; }
   }
   editor.addEventListener("input", () => {                // the editor's English is for the text before this edit
