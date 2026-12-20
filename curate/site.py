@@ -42,12 +42,21 @@ def _opus(src: Path, dst: Path) -> None:
     if dst.exists():
         return
     dst.parent.mkdir(parents=True, exist_ok=True)
-    a, sr = sf.read(str(src), dtype="float32", always_2d=True)
-    a = a.mean(1)
+    try:
+        a, sr = sf.read(str(src), dtype="float32", always_2d=True)
+        a = a.mean(1)
+    except sf.LibsndfileError:                                 # m4a, some mp3: decode with PyAV instead
+        import av
+        import numpy as np
+        with av.open(str(src)) as f:
+            rs = av.AudioResampler(format="flt", layout="mono", rate=16000)
+            parts = [fr.to_ndarray().reshape(-1) for frame in f.decode(audio=0) for fr in rs.resample(frame)]
+            parts += [fr.to_ndarray().reshape(-1) for fr in rs.resample(None)]
+        a, sr = np.concatenate(parts).astype("float32"), 16000
     if sr not in (8000, 12000, 16000, 24000, 48000):
         from .audio import to_16k
         a, sr = to_16k(a, sr), 16000
-    sf.write(str(dst), a, sr, format="OGG", subtype="OPUS", compression_level=0.75)
+    sf.write(str(dst), a, sr, format="OGG", subtype="OPUS", compression_level=0.95)   # about 19 kbps: clear 16 kHz speech
 
 
 def _secrets(r: Run) -> set[str]:
