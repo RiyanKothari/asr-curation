@@ -87,3 +87,13 @@ The guards were probed with curl:
 - A form POST, a foreign origin and a rebinding host each get 403.
 - `..` paths, encoded or not, get 404.
 - Audio range requests get 206.
+
+## Sharing the live console
+
+The console listens on 127.0.0.1 only. To let others use the full console (decisions, apply, Add data, Train a model,
+English), put `CURATE_PASSWORD=<12+ characters>` in `.env`, start `python -m curate.cli serve`, and open a tunnel to
+its port, for example `cloudflared tunnel --url http://127.0.0.1:8793` (Cloudflare quick tunnel, no account; the
+address changes on every start). With a password set, every request needs it (the browser asks once), a request whose
+Origin is another site is refused, and the server still binds to this machine only. Uploads are transcribed with your
+Gnani key, so share the password only with reviewers. Without a tunnel, the read-only snapshot (`curate site`) is the
+always-on way to show the data.

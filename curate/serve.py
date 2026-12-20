@@ -33,6 +33,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
 MAX_FILE = 2 << 30                      # 2 GiB per file
 JOBS: dict[str, dict] = {}
 LOCK = threading.Lock()                 # one ingest at a time
+PASSWORD = ""                           # set (CURATE_PASSWORD) only to share the console through a tunnel
 
 
 def batch_summary(r: Run, batch: str) -> dict:
@@ -74,12 +75,37 @@ def make_handler(r: Run):
             self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 
         def _foreign(self) -> bool:
-            """True for a request another site could have sent: a wrong Host (DNS rebinding) or a foreign Origin."""
+            """True for a request another site could have sent: a wrong Host (DNS rebinding) or a foreign Origin.
+            Shared through a tunnel (CURATE_PASSWORD set), any Host is allowed but the Origin must be the console's own."""
             host = (self.headers.get("Host") or "").split(":")[0]
+            origin = self.headers.get("Origin")
+            if PASSWORD:
+                return bool(origin) and origin not in (f"https://{self.headers.get('Host')}", f"http://{self.headers.get('Host')}")
             if host not in ("127.0.0.1", "localhost"):
                 return True
-            origin = self.headers.get("Origin")
             if origin and not re.fullmatch(r"http://(127\.0\.0\.1|localhost)(:\d+)?", origin):
+                return True
+            return False
+
+        def _gate(self) -> bool:
+            """True if the request was refused (and answered). Shared, every request needs the password (HTTP Basic:
+            the browser asks once, then sends it with every page, fetch and audio request)."""
+            if PASSWORD:
+                import base64
+                import hmac
+                got = self.headers.get("Authorization") or ""
+                try:
+                    pw = base64.b64decode(got[6:]).decode().split(":", 1)[1] if got.startswith("Basic ") else ""
+                except Exception:
+                    pw = ""
+                if not hmac.compare_digest(pw.encode(), PASSWORD.encode()):
+                    self.send_response(401)
+                    self.send_header("WWW-Authenticate", 'Basic realm="curate console", charset="UTF-8"')
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return True
+            if self._foreign():
+                self.send_error(403)
                 return True
             return False
 
@@ -175,8 +201,8 @@ def make_handler(r: Run):
             self.send_error(404)
 
         def do_GET(self):
-            if self._foreign():
-                return self.send_error(403)
+            if self._gate():
+                return
             path, q = self._q()
             if path.startswith("/api/"):
                 try:
@@ -204,8 +230,8 @@ def make_handler(r: Run):
             self.send_error(404)
 
         def do_PUT(self):
-            if self._foreign():
-                return self.send_error(403)
+            if self._gate():
+                return
             path, q = self._q()
             up, name = q.get("up", ""), unquote(q.get("name", ""))
             if path != "/upload" or not re.fullmatch(r"[a-f0-9]{12}", up) or not name:
@@ -238,9 +264,16 @@ def make_handler(r: Run):
             except ValueError:
                 return {}
 
+        def do_HEAD(self):
+            if self._gate():
+                return
+            super().do_HEAD()
+
         def do_POST(self):
             # JSON only: a cross-site form or no-cors fetch cannot send it without a CORS preflight, which this refuses
-            if self._foreign() or not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            if self._gate():
+                return
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
                 return self.send_error(403)
             path, q = self._q()
             if path == "/api/decide":
@@ -340,7 +373,18 @@ def work(r: Run, jid: str, folder: Path, lang: str | None) -> None:
 
 
 def serve(config: str = "config.yaml", port: int = 8793) -> None:
+    """Listens on 127.0.0.1 only. To share it, set CURATE_PASSWORD (in .env) and run a tunnel to this port
+    (cloudflared tunnel --url http://127.0.0.1:PORT): every request then needs the password."""
+    import os
+    global PASSWORD
+    from .common import ROOT
+    from .gnani import load_env
+    load_env(ROOT / ".env")
+    PASSWORD = os.environ.get("CURATE_PASSWORD", "")
+    if PASSWORD and len(PASSWORD) < 12:
+        raise SystemExit("CURATE_PASSWORD must be at least 12 characters")
     r = Run(config)
     httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(r))
-    print(f"curate serve: http://127.0.0.1:{port}/  (local only; work folder {r.work})", flush=True)
+    print(f"curate serve: http://127.0.0.1:{port}/  ({'shared: password required' if PASSWORD else 'local only'}; "
+          f"work folder {r.work})", flush=True)
     httpd.serve_forever()
