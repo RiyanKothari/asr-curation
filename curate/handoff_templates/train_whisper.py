@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import random
 import time
 import unicodedata
@@ -24,6 +25,9 @@ import soundfile as sf
 import torch
 
 HERE = Path(__file__).resolve().parent
+# never download and run optimised layer code from the Hub (newer transformers do so by default when `kernels` is
+# installed); the stock PyTorch layers train the same model
+os.environ.setdefault("USE_HUB_KERNELS", "0")
 
 
 def norm(t: str) -> str:

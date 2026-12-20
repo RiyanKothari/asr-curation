@@ -50,7 +50,8 @@ TARGETS = [
     {"id": "whisper", "name": "OpenAI Whisper", "family": "Encoder-decoder", "model": "openai/whisper-small",
      "script": "train_whisper.py", "here": False,
      "what": "Sequence-to-sequence fine-tuning with each clip's language token, so one model learns every selected language.",
-     "verified": "Data loading checked here; not trained here (no Whisper weights on this machine)."},
+     "verified": "Script run here end to end with whisper-tiny for a few steps (train, validate, save, reload, test); "
+                 "real fine-tuning wants whisper-small or larger on a bigger GPU."},
     {"id": "nemo", "name": "NVIDIA NeMo", "family": "Conformer · FastConformer", "model": "",
      "script": "train_nemo.sh", "here": False,
      "what": "NeMo-style manifests and the fine-tuning command for a pretrained NeMo checkpoint whose tokenizer "
