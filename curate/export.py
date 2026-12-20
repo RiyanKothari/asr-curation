@@ -35,14 +35,19 @@ FIELDS = [  # the metadata kept per segment (question 7), in reading order
     "label_source", "tier_machine", "supplied_text", "supplied_text_ok", "supplied_issues", "supplied_fit",
     "prisma_cer_vs_supplied", "supplied_language", "supplied_source", "ingest_batch", "language_check", "lid_before_supplied",
     "pii_runs", "pii_spans_s", "pii_audio_redacted", "human_edited", "mos_sig", "mos_bak", "mos_ovr", "tts_grade",
+    "language_machine",            # set only when a reviewer corrected the language: what the machine had said
 ]
 
 
 def run(r: Run) -> list[dict]:
     out_dir = r.path("dataset")
     rows = list(read_jsonl(r.path("04_scored.jsonl")))
+    from .review import decisions as human_decisions
+    said = {k: v["language"] for k, v in human_decisions(r).items() if v.get("language")}   # a reviewer's language wins
     final = []
     for x in rows:
+        if said.get(x["segment_id"], x["language"]) != x["language"]:
+            x = x | {"language": said[x["segment_id"]], "language_machine": x["language"], "lid_source": "human"}
         lang = x["language"]
         dst = out_dir / "audio" / lang / f"{x['segment_id']}.wav"
         dst.parent.mkdir(parents=True, exist_ok=True)

@@ -181,10 +181,18 @@ def align(r: Run, sid: str, busy: threading.Lock, ingest_running: bool = False) 
     return res
 
 
-def decide(r: Run, sid: str, decision: str | None, text: str | None) -> dict:
+def decide(r: Run, sid: str, decision: str | None, text: str | None, language: str | None = None) -> dict:
     d = dict(decisions(r))
+    seg = segment(r, sid) or {}
+    if language == seg.get("language"):
+        language = None
+    if language and decision == "accept":
+        from .review import check_language
+        check_language(text or seg.get("text") or "", language)          # ValueError: the server answers 400
+    elif language and decision == "reject":
+        language = None                                                 # a rejected clip ships in no language
     if decision in ("accept", "reject"):
-        d[sid] = {"decision": decision} | ({"text": text} if text else {})
+        d[sid] = {"decision": decision} | ({"text": text} if text else {}) | ({"language": language} if language else {})
     else:
         d.pop(sid, None)                                    # undo
     p = decisions_path(r)

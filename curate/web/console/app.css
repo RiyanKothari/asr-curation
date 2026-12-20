@@ -216,6 +216,18 @@ dl.facts dd { margin: 0; }
 .edit { width: 100%; min-height: 76px; font-family: var(--indic); font-size: 19px; line-height: 1.6; padding: 10px 12px;
   border: 1px solid var(--line-2); border-radius: var(--r); background: var(--raise); resize: vertical; }
 .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+/* language and Latin letters: for reviewers who do not read the clip's script */
+.textbar { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.langrow { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; color: var(--ink-2); }
+.langpick { font: inherit; font-size: 14px; color: var(--ink); background: var(--raise); border: 1px solid var(--line-2);
+  border-radius: var(--r); padding: 5px 8px; min-height: 32px; }
+.btn.small { min-height: 30px; padding: 4px 10px; font-size: 13px; }
+.btn[aria-pressed="true"] { background: var(--accent-soft, var(--review-soft)); border-color: var(--ink-3); }
+.texts .rom { display: none; font-size: 14.5px; line-height: 1.5; color: var(--ink-2); margin-top: 4px; overflow-wrap: anywhere; }
+.texts.latin .rom { display: block; }
+.langnote:empty { display: none; }
+.langnote p { margin: 8px 0 0; font-size: 13.5px; color: var(--ink-2); }
+.langnote .warn { color: var(--review); display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .sig td:first-child { color: var(--ink-2); }
 .sig td.v { font-family: var(--mono); font-size: 13px; white-space: nowrap; text-align: right; }
 .sig tr.off td { color: var(--reject); }

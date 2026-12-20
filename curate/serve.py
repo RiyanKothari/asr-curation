@@ -248,8 +248,12 @@ def make_handler(r: Run):
                 b = self._body()
                 if not isinstance(b.get("id"), str) or api.segment(r, b["id"]) is None:
                     return self._json({"error": "no such segment"}, 404)
-                text = b.get("text")
-                return self._json(api.decide(r, b["id"], b.get("decision"), text if isinstance(text, str) else None))
+                text, lang = b.get("text"), b.get("language")
+                try:
+                    return self._json(api.decide(r, b["id"], b.get("decision"), text if isinstance(text, str) else None,
+                                                 lang if isinstance(lang, str) else None))
+                except ValueError as e:
+                    return self._json({"error": str(e)}, 400)
             if path == "/api/apply":
                 from . import api
                 if not LOCK.acquire(blocking=False):
