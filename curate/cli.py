@@ -135,6 +135,14 @@ def train(lang: list[str] = typer.Option(None, help="languages (default: every l
         typer.echo(f"{x['lang']}: " + json.dumps(x["cer"]))
 
 
+@app.command("train-evidence")
+def train_evidence(lang: list[str] = typer.Option(None, help="languages (default: every trained language)"),
+                   config: str = "config.yaml"):
+    """Clip-by-clip evidence for trained languages: untrained vs trained output on held-out and gold audio."""
+    from . import train as t
+    t.evidence(Run(config), langs=lang or None)
+
+
 @app.command("third-ear")
 def third_ear(config: str = "config.yaml", evaluate_only: bool = typer.Option(False, help="skip transcribing; re-score")):
     """IndicConformer as a third, independent transcriber, and the pre-registered test of what it may decide."""

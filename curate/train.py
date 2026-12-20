@@ -127,7 +127,8 @@ def decode(top: Top, items: list[dict], cache: Path, proc, dev) -> list[str]:
     return out
 
 
-def fit(top: Top, items: list[dict], cache: Path, tok, dev, steps: int, mode: str, lr: float, seed: int, accum: int = 8):
+def fit(top: Top, items: list[dict], cache: Path, tok, dev, steps: int, mode: str, lr: float, seed: int, accum: int = 8,
+        log=lambda s: print(s, flush=True)):
     torch.manual_seed(seed); rng = random.Random(seed)
     params = top.trainable(mode)
     opt = torch.optim.AdamW(params, lr=lr, weight_decay=0.0)
@@ -154,7 +155,7 @@ def fit(top: Top, items: list[dict], cache: Path, tok, dev, steps: int, mode: st
         opt.step(); sched.step()
         losses.append(tot / accum)
         if (step + 1) % 50 == 0:
-            print(f"    step {step + 1}/{steps} loss {np.mean(losses[-50:]):.3f}", flush=True)
+            log(f"    step {step + 1}/{steps} loss {np.mean(losses[-50:]):.3f}")
     return losses
 
 
@@ -185,9 +186,8 @@ def gold_items(r: Run, lang: str) -> list[dict]:
     return items
 
 
-def run_lang(r: Run, lang: str, k: int = 8, mode: str = "adapters", epochs: float = 4.0, lr: float = 1e-3,
-             seed: int = 0, conditions=("curated", "random", "all"), holdout_min: float = 4.0,
-             noise: float = 0.0, suffix: str = "") -> dict:
+def experiment_items(r: Run, lang: str, holdout_min: float = 4.0) -> dict:
+    """The items one experiment uses: the held-out conversation, the gold clips, and the training pool."""
     ds = r.path("dataset")
     rows = [x for x in read_jsonl(ds / "manifest.jsonl") if x["language"] == lang]
     gold = gold_items(r, lang)
@@ -210,6 +210,14 @@ def run_lang(r: Run, lang: str, k: int = 8, mode: str = "adapters", epochs: floa
     # a known-answer clip's text was taken from a real segment: that segment must not be trained on, or the gold
     # check would score memory, not hearing
     pool = [item(x) for x in rows if x["file_id"] != held_file and normalize(x["text"]) not in gold_text]
+    return {"heldout": heldout, "gold": gold, "pool": pool, "held_file": held_file}
+
+
+def run_lang(r: Run, lang: str, k: int = 8, mode: str = "adapters", epochs: float = 4.0, lr: float = 1e-3,
+             seed: int = 0, conditions=("curated", "random", "all"), holdout_min: float = 4.0,
+             noise: float = 0.0, suffix: str = "") -> dict:
+    e = experiment_items(r, lang, holdout_min)
+    heldout, gold, pool, held_file = e["heldout"], e["gold"], e["pool"], e["held_file"]
     curated = [x for x in pool if x["tier"] == "accept"]
     rng = random.Random(seed)
     target = sum(x["dur"] for x in curated)
@@ -288,6 +296,8 @@ def run_lang(r: Run, lang: str, k: int = 8, mode: str = "adapters", epochs: floa
         for a, b in pairs:
             if a in res["per_item"] and b in res["per_item"] and e in res["per_item"][a] and e in res["per_item"][b]:
                 res["compare"][f"{e}:{a}-{b}"] = bootstrap_diff(res["per_item"][a][e], res["per_item"][b][e], w)
+    if best is not None and mode == "adapters" and not suffix:
+        write_evidence(out_dir, lang, base_top, best, evals, cache, proc, dev, r.work)
     if best is not None and mode == "adapters":
         save_adapter(s["model"], best, lang, k, out_dir)
     elif best is not None:
@@ -358,3 +368,87 @@ def run(r: Run, langs=None, **kw) -> list[dict]:
         x["language"] for x in read_jsonl(r.path("dataset") / "manifest.jsonl") if x["tier"] == "accept").most_common()
         if _ > 150]
     return [run_lang(r, l, **kw) for l in langs]
+
+
+def edit_ops(ref: str, hyp: str) -> dict:
+    """Character substitutions, deletions (missed) and insertions (extra) turning ref into hyp, spaces ignored."""
+    a, b = normalize(ref).replace(" ", ""), normalize(hyp).replace(" ", "")
+    prev = [(j, 0, 0, j) for j in range(len(b) + 1)]          # (cost, subs, dels, ins)
+    for i, x in enumerate(a, 1):
+        cur = [(i, 0, i, 0)]
+        for j, y in enumerate(b, 1):
+            d, s_, ins = prev[j], prev[j - 1], cur[j - 1]
+            cur.append(min((d[0] + 1, d[1], d[2] + 1, d[3]), (ins[0] + 1, ins[1], ins[2], ins[3] + 1),
+                           (s_[0] + (x != y), s_[1] + (x != y), s_[2], s_[3])))
+        prev = cur
+    _, sub, dele, ins = prev[-1]
+    return {"sub": sub, "del": dele, "ins": ins, "chars": len(a)}
+
+
+def write_evidence(out_dir: Path, lang: str, base: Top, tuned: Top, evals: dict, cache: Path, proc, dev, root: Path) -> dict:
+    """Clip by clip: what the untrained model and the model trained on curated data wrote, against the label.
+
+    Kept in the (git-ignored) run folder only: it holds transcripts of confidential audio."""
+    items, summary = [], {}
+    for e, xs in evals.items():
+        if not xs:
+            continue
+        hb, ht = decode(base, xs, cache, proc, dev), decode(tuned, xs, cache, proc, dev)
+        s = {"n": len(xs), "better": 0, "same": 0, "worse": 0, "ops_base": {"sub": 0, "del": 0, "ins": 0, "chars": 0},
+             "ops_trained": {"sub": 0, "del": 0, "ins": 0, "chars": 0}}
+        for x, b, t in zip(xs, hb, ht):
+            cb, ct = cer(x["text"], b), cer(x["text"], t)
+            ob, ot = edit_ops(x["text"], b), edit_ops(x["text"], t)
+            for k in ("sub", "del", "ins", "chars"):
+                s["ops_base"][k] += ob[k]; s["ops_trained"][k] += ot[k]
+            s["better" if ct < cb - 1e-9 else "worse" if ct > cb + 1e-9 else "same"] += 1
+            try:
+                audio = Path(x["audio"]).resolve().relative_to(Path(root).resolve()).as_posix()
+            except ValueError:
+                audio = None
+            items.append({"id": x["id"], "eval": e, "audio": audio, "label": x["text"], "base": b, "trained": t,
+                          "cer_base": round(cb, 4), "cer_trained": round(ct, 4)})
+        summary[e] = s
+    out = {"lang": lang, "summary": summary, "items": items}
+    (out_dir / "evidence.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    return out
+
+
+def load_adapter_into(top: Top, path: Path, n_layers: int) -> Top:
+    """The inverse of save_adapter: put a saved MMS adapter file's tuned weights into a Top."""
+    from safetensors.torch import load_file
+    k, sd, own = len(top.layers), load_file(str(path)), top.state_dict()
+    for key, v in sd.items():
+        if key.startswith("lm_head."):
+            own["head." + key[len("lm_head."):]] = v
+        elif ".adapter_layer." in key:
+            i = int(key.split(".layers.")[1].split(".")[0])
+            if i >= n_layers - k:
+                own[f"layers.{i - (n_layers - k)}." + key.split(f".layers.{i}.")[1]] = v
+    top.load_state_dict(own)
+    return top
+
+
+def evidence(r: Run, langs=None, k: int = 8) -> list[dict]:
+    """Per-clip evidence for languages already trained: decode with the saved curated adapter, no retraining."""
+    out = []
+    for p in sorted(r.path("train").glob("*/adapter.*.safetensors")):
+        lang = p.parent.name
+        res_p = p.parent / "results.json"
+        if (langs and lang not in langs) or not res_p.exists():
+            continue
+        e = experiment_items(r, lang)
+        if e["held_file"] != json.loads(res_p.read_text())["heldout_file"]:
+            print(f"  {lang}: held-out conversation changed since training; retrain first", flush=True)
+            continue
+        cache = p.parent / f"feats_k{k}"
+        evals = {"heldout": e["heldout"], "gold": e["gold"]}
+        extract(e["heldout"] + e["gold"], lang, k, cache)
+        s = mms(); set_lang(MMS[lang]); dev = s["dev"]
+        base = Top(s["model"], k).to(dev)
+        tuned = load_adapter_into(copy.deepcopy(base), p, len(s["model"].wav2vec2.encoder.layers))
+        ev = write_evidence(p.parent, lang, base, tuned, evals, cache, s["proc"], dev, r.work)
+        print(f"  {lang}: " + json.dumps({e2: {k2: v[k2] for k2 in ('better', 'same', 'worse')} for e2, v in ev['summary'].items()}), flush=True)
+        out.append(ev)
+        del base, tuned; torch.cuda.empty_cache()
+    return out

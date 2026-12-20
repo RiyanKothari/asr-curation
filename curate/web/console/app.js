@@ -1,6 +1,7 @@
 // curate console: hash router, a safe element builder (data never goes through innerHTML), and the views.
 import { segmentView } from "./segment.js";
 import { audioSets, questionPanels } from "./evidence.js";
+import { training, handoff } from "./train.js";
 
 export const $ = (s, r = document) => r.querySelector(s);
 const main = $("#main");
@@ -109,7 +110,7 @@ export async function segs(force = false) {
 
 // ── router ───────────────────────────────────────────────────────────────────────────────────────────────────────
 const routes = { "": overview, segments, segment: segmentView, review: (p, box) => segmentView(p, box, { review: true }), ingest,
-  trust, privacy, training, exports, sets: audioSets };
+  trust, privacy, training, handoff, exports, sets: audioSets };
 // which assignment questions each page answers (evidence.js shows the measurements under the page)
 const QFOR = { "": [2, 6], segments: [1, 3], trust: [4, 5], exports: [7] };
 let cleanup = null;
@@ -460,27 +461,6 @@ async function privacy(p, box) {
     el("tbody", {}, d.segments.map((x) => el("tr.link", { onclick: () => (location.hash = `#/segment/${encodeURIComponent(x.segment_id)}`) },
       el("td.id", {}, x.segment_id), el("td.indic", {}, x.text), el("td.r", {}, (x.pii_runs || []).map((r) => r.digits).join(", ")),
       el("td", {}, x.pii_audio_redacted ? `cut at ${(x.pii_spans_s || []).map(([a, b]) => `${a.toFixed(2)}–${b.toFixed(2)} s`).join(", ")}` : el("span.err", {}, "not located: rejected")))))));
-}
-
-// ── training ─────────────────────────────────────────────────────────────────────────────────────────────────────
-const COND = { base: "MMS as released", curated: "Curated selection", curated_before_ear: "Curated, before the third ear", random: "Random selection, same hours", all: "Everything",
-  noisy_all: "Everything, 30% labels corrupted", noisy_no_reject: "Corrupted, rejects dropped", noisy_accept: "Corrupted, accepted only", clean_all: "Everything, clean labels" };
-async function training(p, box) {
-  const res = await api("/api/training");
-  box.append(el("div.head", {}, el("h1", {}, "Does curation train a better model?")),
-    el("p", {}, "MMS fine-tuned on different selections of this dataset with the same steps, seed and settings, then scored on a whole held-out conversation and on audio with known text. Lower character error rate is better. A difference counts only when its 95% interval excludes zero."));
-  if (!res.length) { box.append(el("p.empty", {}, "No training experiment has run on this dataset. Run ", el("code", {}, "curate train --lang kn"), ".")); return; }
-  for (const r of res) {
-    const conds = Object.keys(r.cer);
-    const sig = Object.entries(r.compare || {}).filter(([, v]) => v.ci95 && (v.ci95[0] > 0 || v.ci95[1] < 0));
-    box.append(el("h2", {}, `${LANG[r.lang] || r.lang}, ${r.mode === "top4" ? "top 4 layers" : "adapters"}${r.noise ? `, ${Math.round(r.noise * 100)}% label noise` : ""}`),
-      el("p.mut", {}, `Held out: ${r.heldout_file} (${r.eval_sizes?.heldout} segments); gold: ${r.eval_sizes?.gold} clips; ${r.steps} steps, seed ${r.seed}. File ${r.file}.`),
-      el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Trained on"), el("th.r", {}, "Held-out CER"), el("th.r", {}, "Gold CER"), el("th.r", {}, "Training data"))),
-        el("tbody", {}, conds.map((c) => el("tr", {}, el("td", {}, COND[c] || c), el("td.r", {}, fmt.pct(r.cer[c].heldout, 2)), el("td.r", {}, fmt.pct(r.cer[c].gold, 2)),
-          el("td.r.faint", {}, r.sizes?.[c] ? `${r.sizes[c].minutes} min` : ""))))),
-      el("p", { style: { marginTop: "10px" } }, sig.length ? `Significant: ${sig.map(([k, v]) => `${k.replace(":", " ")} ${v.diff > 0 ? "+" : ""}${(v.diff * 100).toFixed(2)} points`).join("; ")}.`
-        : "No difference here is significant."));
-  }
 }
 
 // ── exports ──────────────────────────────────────────────────────────────────────────────────────────────────────

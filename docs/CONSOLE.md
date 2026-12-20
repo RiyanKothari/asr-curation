@@ -16,7 +16,8 @@ python -m curate.cli serve --config config.yaml
 | **Add data** | Drop recordings, transcripts, folders or zips. They go through every stage and join the dataset under the same rules. |
 | **Self-test** | The exam each run sits: planted errors caught by kind, known-answer clips by phone-line type, and a reliability chart of the quality estimate. Below it, the line above which the estimate may accept a review segment on its own, with the precision measured per kind of label, and the table of review rounds (`curate loop`): decisions, hours accepted, queue size, promotions and Brier per round. |
 | **Redaction** | Every segment that had a personal number cut out, with where in the audio it was cut. |
-| **Training** | Each fine-tuning experiment: CER per selection, and which differences are significant. |
+| **Training** | Whether the curated data trained a better model, and how. Before and after CER per language with each change's significance; which kinds of error went down (missed, wrong or added characters); how many test clips got better, stayed the same or got worse; the clips training changed most, to listen to, with the words that differ from the label marked; and the fair tests (curated against random, against every tier, against the set before the third ear) with their intervals. Every run's raw table is at the bottom. |
+| **Train a model** | Hand a selection of the dataset to a model. Choose languages, label tiers, the third ear's promotions, a minimum P(label right) and a cap per language; the summary shows hours, splits, and how often labels are off (measured on known-answer clips, and estimated for the selection). Choose a model: MMS adapters, any Hugging Face CTC model, Whisper, NeMo, ESPnet/Kaldi or Hugging Face datasets. Build writes one folder with every layout and the training script; for MMS, **Train here** trains it on this machine and shows the result with the same clip-by-clip evidence. |
 | **How this is measured** | Under Overview (questions 2 and 6), Segments (1 and 3), Self-test (4 and 5) and Exports (7, with the usability audit): each assignment question, how the pipeline answers it, and the measurements behind the answer, read from the run's files on load, with what is still open. |
 | **Audio sets** | Every set of audio the pipeline curates or is tested on: provenance, what it measures, the command that rebuilds it, its limits. Open one to play any clip with the truth, what each model said, and why it was right or wrong. Audio is served only for clips a set lists. |
 | **Exports** | NeMo tarred buckets, voice-grade manifests and every file in the dataset folder. |
@@ -58,7 +59,9 @@ Word times are computed on first view (MMS on the GPU, about a second) and cache
 - Bound to `127.0.0.1`. Requests with another `Host` (DNS rebinding) or a foreign `Origin` are refused.
 - POSTs must be `application/json`, which a cross-site form or no-cors fetch cannot send.
 - Static files are served only from the console folder and the dataset folder; path escapes return 404.
-- Audio is served only by segment id, never by path.
+- Audio is served only by segment id, never by path; training clips only if an evidence file lists them.
+- A bundle is written beside its final name and renamed when complete; a name that exists is refused, never overwritten.
+- One GPU job at a time: Train here waits for an ingest to finish, and the other way round.
 - Text from transcripts and file names is inserted as text, never as HTML.
 
 ## Checked

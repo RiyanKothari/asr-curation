@@ -10,6 +10,7 @@ One ingest runs at a time (the GPU holds one copy of each model).
     POST /ingest?up=ID          run `curate ingest` on that upload in the background -> {job}
     GET  /job?id=J              progress log, then the batch summary
     GET  /dataset/...           the dataset folder (review.html, dashboard.html, audio)
+    GET  /api/handoff           what can be handed to a model; POST /api/handoff/{preview,build,train}
 """
 
 from __future__ import annotations
@@ -131,6 +132,21 @@ def make_handler(r: Run):
                 return self._json(api.trust(r))
             if path == "/api/training":
                 return self._json(api.training(r))
+            if path == "/api/training/examples":
+                return self._json(api.training_examples(r, q.get("lang", ""), q.get("eval", "heldout"), q.get("kind", "better"),
+                                                        min(int(q.get("n", 12) or 12), 50), q.get("bundle") or None))
+            if path == "/api/training/audio":
+                p = api.training_audio(r, q.get("lang", ""), sid, q.get("bundle") or None)
+                return self._file(p, "audio/wav") if p else self.send_error(404)
+            if path == "/api/handoff":
+                from . import handoff
+                return self._json(handoff.options(r))
+            if path == "/api/handoff/bundle":
+                from . import handoff
+                try:
+                    return self._json(handoff.describe(r, q.get("name", "")))
+                except FileNotFoundError:
+                    return self._json({"error": "no such bundle"}, 404)
             if path == "/api/privacy":
                 return self._json(api.privacy(r))
             if path == "/api/exports":
@@ -163,7 +179,10 @@ def make_handler(r: Run):
                 return self.send_error(403)
             path, q = self._q()
             if path.startswith("/api/"):
-                return self._api_get(path, q)
+                try:
+                    return self._api_get(path, q)
+                except Exception as e:              # an answer, not a dropped connection
+                    return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
             if path in ("/", "/index.html", "/console"):
                 self.send_response(302); self.send_header("Location", "/console/"); self.send_header("Content-Length", "0")
                 return self.end_headers()
@@ -239,6 +258,8 @@ def make_handler(r: Run):
                     return self._json(api.apply_decisions(r))
                 finally:
                     LOCK.release()
+            if path in ("/api/handoff/preview", "/api/handoff/build", "/api/handoff/train"):
+                return self._handoff(path, self._body())
             up = q.get("up", "")
             if path != "/ingest" or not re.fullmatch(r"[a-f0-9]{12}", up) or not (up_root / up).exists():
                 return self.send_error(400)
@@ -250,7 +271,43 @@ def make_handler(r: Run):
             threading.Thread(target=work, args=(r, jid, up_root / up, lang), daemon=True).start()
             self._json({"job": jid})
 
+        def _handoff(self, path: str, b: dict):
+            from . import handoff
+            spec = b.get("spec") if isinstance(b.get("spec"), dict) else {}
+            try:
+                if path == "/api/handoff/preview":
+                    return self._json(handoff.preview(r, spec))
+                if path == "/api/handoff/build":
+                    params = b.get("params") if isinstance(b.get("params"), dict) else {}
+                    return self._json(handoff.build(r, spec, str(b.get("target", "")), str(b.get("name", "")), params))
+                name = str(b.get("name", ""))
+                handoff.describe(r, name)                                  # exists, or FileNotFoundError
+                if LOCK.locked():
+                    return self._json({"error": "The GPU is busy with another job; try again when it finishes."}, 409)
+                jid = uuid.uuid4().hex[:10]
+                JOBS[jid] = {"id": jid, "status": "running", "log": [], "report": None, "summary": None}
+                threading.Thread(target=train_job, args=(r, jid, name), daemon=True).start()
+                return self._json({"job": jid})
+            except FileExistsError as e:
+                return self._json({"error": str(e)}, 409)
+            except FileNotFoundError:
+                return self._json({"error": "no such bundle"}, 404)
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+
     return H
+
+
+def train_job(r: Run, jid: str, name: str) -> None:
+    from .handoff import train_here
+    j = JOBS[jid]
+    with LOCK:
+        try:
+            j["report"] = train_here(r, name, log=lambda s: j["log"].append(str(s)))
+            j["status"] = "done"
+        except Exception as e:                  # shown on the page, never swallowed
+            j["log"].append(f"failed: {type(e).__name__}: {e}")
+            j["status"] = "failed"
 
 
 def work(r: Run, jid: str, folder: Path, lang: str | None) -> None:

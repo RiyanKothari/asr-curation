@@ -7,6 +7,7 @@ pending decisions) and `align` (a cache of word times).
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -226,8 +227,43 @@ def training(r: Run) -> list[dict]:
     for p in sorted(r.path("train").glob("*/results*.json")) if r.path("train").exists() else []:
         d = _load(p, "json")
         if d:
-            out.append({"file": f"{p.parent.name}/{p.name}"} | {k: v for k, v in d.items() if k != "loss"})
+            ev = _load(p.parent / "evidence.json", "json") if p.name == "results.json" else None
+            out.append({"file": f"{p.parent.name}/{p.name}"} | {k: v for k, v in d.items() if k != "loss"}
+                       | ({"evidence": ev["summary"]} if ev else {}))
     return out
+
+
+def _evidence(r: Run, lang: str, bundle: str | None = None) -> dict | None:
+    if not re.fullmatch(r"[a-z]{2,3}", lang or ""):
+        return None
+    if bundle:
+        from .handoff import _name
+        p = r.path("handoff") / _name(bundle) / "results" / f"evidence.{lang}.json"
+    else:
+        p = r.path("train") / lang / "evidence.json"
+    return _load(p, "json") if p.exists() else None
+
+
+def training_examples(r: Run, lang: str, ev: str = "heldout", kind: str = "better", n: int = 12,
+                      bundle: str | None = None) -> list[dict]:
+    """The clips where training changed the output most, in either direction, to listen to."""
+    e = _evidence(r, lang, bundle)
+    if not e:
+        return []
+    xs = [x for x in e["items"] if x["eval"] == ev]
+    key = (lambda x: x["cer_trained"] - x["cer_base"]) if kind == "better" else (lambda x: x["cer_base"] - x["cer_trained"])
+    xs = [x for x in sorted(xs, key=key) if key(x) < 0][:n]
+    return [{k: x[k] for k in ("id", "eval", "label", "base", "trained", "cer_base", "cer_trained")} for x in xs]
+
+
+def training_audio(r: Run, lang: str, sid: str, bundle: str | None = None) -> Path | None:
+    """Audio of a clip named in an evidence file, and only such a clip, from inside the run folder."""
+    e = _evidence(r, lang, bundle)
+    x = next((x for x in (e or {}).get("items", []) if x["id"] == sid and x.get("audio")), None)
+    if not x:
+        return None
+    p = (r.work / x["audio"]).resolve()
+    return p if p.is_file() and str(p).startswith(str(r.work.resolve())) else None
 
 
 def privacy(r: Run) -> dict:
